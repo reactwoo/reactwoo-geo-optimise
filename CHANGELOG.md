@@ -5,6 +5,18 @@ All notable changes to **reactwoo-geo-optimise** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.13] - 2026-12-03
+
+### Fixed
+- A site-wide test no longer causes a 500 error on pages that have no current post, such as an empty archive, an author page, a search, or a 404. Elementor Pro asks Optimise about the templates of every location on every page, and Optimise rendered each one's CSS. A body template with a dynamic tag (for example ACPT) needs a current post and threw a TypeError when there was none. Optimise now skips body templates on a request with no current post. Header and footer templates are still rendered, as themselves, and only their own CSS is enqueued.
+- Rendering a template's CSS can no longer take the page down. Any error while rendering is caught and the template is skipped.
+
+### Added
+- When Optimise skips a template it says so and why: an admin-only note on the Optimisation settings screen, and one rate-limited line per hour in the PHP error log when `WP_DEBUG_LOG` is on. Nothing is printed on the public page.
+
+### Notes
+- Versions 0.5.11 and 0.5.12 were built and tested on staging but never released. 0.5.11 skipped every template on a no-post request, which dropped the variant header and footer styles. 0.5.12 registered Elementor's per-template styles for every template Elementor Pro asked about, which printed the styles of unrelated templates and changed the layout. 0.5.13 does neither. On a request with a current post, Optimise renders template CSS exactly as 0.5.10 did.
+
 ## [0.5.10] - 2026-11-10
 
 ### Changed

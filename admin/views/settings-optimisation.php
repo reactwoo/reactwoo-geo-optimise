@@ -147,6 +147,16 @@ $rwgo_cache_labels = class_exists( 'RWGO_Cache_Compat', false ) ? RWGO_Cache_Com
 			<p class="rwgo-setting-row__hint"><?php esc_html_e( 'No supported page-cache plugin is active. Public caching stays unchanged.', 'reactwoo-geo-optimise' ); ?></p>
 		<?php endif; ?>
 	</form>
+
+	<?php
+	$rwgo_skip_note = class_exists( 'RWGO_Theme_Context', false ) ? RWGO_Theme_Context::last_skipped_template_sync_message() : '';
+	?>
+	<?php if ( '' !== $rwgo_skip_note ) : ?>
+		<div class="rwgo-panel">
+			<h2 class="rwgo-section__title"><?php esc_html_e( 'Theme template sync', 'reactwoo-geo-optimise' ); ?></h2>
+			<p class="rwgo-setting-row__hint"><?php echo esc_html( $rwgo_skip_note ); ?></p>
+		</div>
+	<?php endif; ?>
 <?php if ( ! $rwgo_hub_embed ) : ?>
 	</div>
 </div>

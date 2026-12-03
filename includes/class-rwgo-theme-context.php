@@ -942,7 +942,7 @@ class RWGO_Theme_Context {
 		if ( ! is_array( self::$plan ) ) {
 			$id = self::restore_unserved_template( $template_id, self::$guard, false );
 			if ( $id !== $template_id ) {
-				self::sync_printed_document_css( $template_id, $id );
+				self::sync_printed_document_css( $template_id, $id, $location );
 			}
 			return $id;
 		}
@@ -980,7 +980,7 @@ class RWGO_Theme_Context {
 		if ( function_exists( 'apply_filters' ) ) {
 			$id = (int) apply_filters( 'rwgo_theme_location_template_id', $id, $location, self::$plan );
 		}
-		self::sync_printed_document_css( $selected, (int) $id );
+		self::sync_printed_document_css( $selected, (int) $id, $location );
 		return $id;
 	}
 
@@ -1111,15 +1111,237 @@ class RWGO_Theme_Context {
 	 * @param int $printed_id  Template this arm prints.
 	 * @return void
 	 */
-	public static function sync_printed_document_css( $replaced_id, $printed_id ) {
+	public static function sync_printed_document_css( $replaced_id, $printed_id, $location = '' ) {
 		$head_done = function_exists( 'did_action' ) && did_action( 'wp_head' );
 		$actions   = self::document_asset_actions( $printed_id, $replaced_id, $head_done );
 		foreach ( $actions['suppress'] as $id ) {
 			self::suppress_document_css( (int) $id );
 		}
 		foreach ( $actions['enqueue'] as $id ) {
-			self::enqueue_printed_document( (int) $id, ! empty( $actions['print_late'] ) );
+			self::enqueue_printed_document( (int) $id, ! empty( $actions['print_late'] ), $location );
 		}
+	}
+
+	/**
+	 * True when the request has a current post. Archives, author pages, and
+	 * other non-singular queries do not. When WordPress query helpers are
+	 * unavailable the result is true so callers can still attempt a render.
+	 *
+	 * @return bool
+	 */
+	public static function current_request_has_post() {
+		$has = true;
+		if ( function_exists( 'get_queried_object' ) ) {
+			$object = get_queried_object();
+			if ( self::is_post_like( $object ) ) {
+				$has = true;
+			} elseif ( is_object( $object ) || null === $object || false === $object ) {
+				$has = false;
+			}
+		}
+		if ( ! $has && function_exists( 'get_post' ) && self::is_post_like( get_post() ) ) {
+			$has = true;
+		}
+		if ( ! $has && isset( $GLOBALS['post'] ) && self::is_post_like( $GLOBALS['post'] ) ) {
+			$has = true;
+		}
+		if ( function_exists( 'is_singular' ) && ! function_exists( 'get_queried_object' ) && ! function_exists( 'get_post' ) ) {
+			$has = (bool) is_singular();
+		}
+		if ( function_exists( 'apply_filters' ) ) {
+			return (bool) apply_filters( 'rwgo_location_template_has_current_post', $has );
+		}
+		return $has;
+	}
+
+	/**
+	 * Header and footer documents carry their own styles. Body and other
+	 * location templates still need a current post before their CSS is rendered.
+	 *
+	 * @param int    $template_id Template ID.
+	 * @param string $location    Theme Builder location, if known.
+	 * @return bool
+	 */
+	public static function template_sync_requires_current_post( $template_id, $location = '' ) {
+		$location    = function_exists( 'sanitize_key' ) ? sanitize_key( (string) $location ) : preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $location ) );
+		$template_id = (int) $template_id;
+		if ( in_array( $location, array( 'header', 'footer' ), true ) ) {
+			return false;
+		}
+		if ( is_array( self::$plan ) && $template_id > 0 ) {
+			if ( (int) ( self::$plan['header'] ?? 0 ) === $template_id || (int) ( self::$plan['footer'] ?? 0 ) === $template_id ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @param mixed $value Value.
+	 * @return bool
+	 */
+	private static function is_post_like( $value ) {
+		if ( ! is_object( $value ) ) {
+			return false;
+		}
+		if ( class_exists( 'WP_Post', false ) && ! $value instanceof \WP_Post ) {
+			return false;
+		}
+		return isset( $value->ID ) && (int) $value->ID > 0;
+	}
+
+	/**
+	 * @return string
+	 */
+	public static function no_current_post_skip_reason() {
+		return 'no current post (archive/author context)';
+	}
+
+	/**
+	 * @param int    $template_id Template that would have been synced.
+	 * @param string $reason      Why the sync was skipped.
+	 * @return string
+	 */
+	public static function skipped_location_template_sync_message( $template_id, $reason ) {
+		return sprintf(
+			'Geo Optimise skipped location template sync for template %d: %s',
+			(int) $template_id,
+			(string) $reason
+		);
+	}
+
+	/**
+	 * Last skip recorded for administrators. Empty when none is stored.
+	 *
+	 * @return array{message:string,template_id:int,reason:string,context:string,time:int}|array{}
+	 */
+	public static function last_skipped_template_sync() {
+		if ( ! function_exists( 'get_transient' ) ) {
+			return array();
+		}
+		$note = get_transient( 'rwgo_location_template_last_skip' );
+		if ( ! is_array( $note ) || empty( $note['message'] ) ) {
+			return array();
+		}
+		return $note;
+	}
+
+	/**
+	 * Admin-only diagnostic string for the last skip, including the time.
+	 *
+	 * @return string
+	 */
+	public static function last_skipped_template_sync_message() {
+		$note = self::last_skipped_template_sync();
+		if ( empty( $note['message'] ) ) {
+			return '';
+		}
+		$message = (string) $note['message'];
+		if ( ! empty( $note['time'] ) && is_numeric( $note['time'] ) ) {
+			$time = (int) $note['time'];
+			if ( function_exists( 'wp_date' ) ) {
+				$formatted = (string) wp_date( 'Y-m-d H:i:s', $time );
+			} else {
+				$formatted = gmdate( 'Y-m-d H:i:s', $time ) . ' UTC';
+			}
+			if ( '' !== $formatted ) {
+				$message .= ' (' . $formatted . ')';
+			}
+		}
+		return $message;
+	}
+
+	/**
+	 * @param \Throwable $error Render error.
+	 * @return string
+	 */
+	private static function render_failed_skip_reason( $error ) {
+		$detail = is_object( $error ) ? get_class( $error ) : 'Throwable';
+		$raw    = is_object( $error ) && method_exists( $error, 'getMessage' ) ? (string) $error->getMessage() : '';
+		if ( function_exists( 'wp_strip_all_tags' ) ) {
+			$raw = wp_strip_all_tags( $raw );
+		} else {
+			$raw = strip_tags( $raw );
+		}
+		$raw = trim( (string) preg_replace( '/\s+/', ' ', $raw ) );
+		if ( strlen( $raw ) > 160 ) {
+			$raw = substr( $raw, 0, 157 ) . '...';
+		}
+		if ( '' !== $raw ) {
+			$detail .= ': ' . $raw;
+		}
+		return 'render failed (' . $detail . ')';
+	}
+
+	/**
+	 * @param int    $template_id Template ID.
+	 * @param string $reason      Why the sync was skipped.
+	 * @param string $context     Rate-limit bucket, e.g. author or render-failed.
+	 * @return void
+	 */
+	public static function record_skipped_location_template_sync( $template_id, $reason, $context = 'no-post' ) {
+		$template_id = (int) $template_id;
+		$reason      = (string) $reason;
+		$context     = function_exists( 'sanitize_key' ) ? sanitize_key( (string) $context ) : preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $context ) );
+		if ( '' === $context ) {
+			$context = 'no-post';
+		}
+		$message = self::skipped_location_template_sync_message( $template_id, $reason );
+		$note    = array(
+			'message'     => $message,
+			'template_id' => $template_id,
+			'reason'      => $reason,
+			'context'     => $context,
+			'time'        => time(),
+		);
+		if ( function_exists( 'set_transient' ) ) {
+			$ttl = defined( 'WEEK_IN_SECONDS' ) ? WEEK_IN_SECONDS : 7 * 24 * 3600;
+			set_transient( 'rwgo_location_template_last_skip', $note, $ttl );
+		}
+		self::maybe_log_skipped_location_template_sync( $message, $context );
+	}
+
+	/**
+	 * @return string
+	 */
+	private static function skip_log_context_type() {
+		if ( function_exists( 'is_author' ) && is_author() ) {
+			return 'author';
+		}
+		if ( function_exists( 'is_post_type_archive' ) && is_post_type_archive() ) {
+			return 'post-type-archive';
+		}
+		if ( function_exists( 'is_archive' ) && is_archive() ) {
+			return 'archive';
+		}
+		if ( function_exists( 'is_home' ) && is_home() ) {
+			return 'home';
+		}
+		if ( function_exists( 'is_search' ) && is_search() ) {
+			return 'search';
+		}
+		return 'no-post';
+	}
+
+	/**
+	 * @param string $message Rate-limited log line.
+	 * @param string $context Context bucket.
+	 * @return void
+	 */
+	private static function maybe_log_skipped_location_template_sync( $message, $context ) {
+		if ( ! defined( 'WP_DEBUG_LOG' ) || ! WP_DEBUG_LOG ) {
+			return;
+		}
+		$key = 'rwgo_location_template_skip_log_' . $context;
+		if ( function_exists( 'get_transient' ) && get_transient( $key ) ) {
+			return;
+		}
+		if ( function_exists( 'set_transient' ) ) {
+			$ttl = defined( 'HOUR_IN_SECONDS' ) ? HOUR_IN_SECONDS : 3600;
+			set_transient( $key, 1, $ttl );
+		}
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- intentional when WP_DEBUG_LOG.
+		error_log( $message );
 	}
 
 	/**
@@ -1135,20 +1357,25 @@ class RWGO_Theme_Context {
 		if ( ! empty( self::$plan['header'] ) || ! empty( self::$plan['footer'] ) ) {
 			self::enqueue_elementor_frontend_stack();
 		}
+		// Same IDs and order as 0.5.10. The location is only used to tell a
+		// header or footer, which is printed on every request, from a body
+		// template, which needs a current post.
 		$ids = array();
 		foreach ( array( 'swap_page_id', 'header', 'footer' ) as $key ) {
 			if ( ! empty( self::$plan[ $key ] ) ) {
-				$ids[] = (int) self::$plan[ $key ];
+				$ids[ (int) self::$plan[ $key ] ] = ( 'header' === $key || 'footer' === $key ) ? $key : '';
 			}
 		}
 		if ( ! empty( self::$plan['preload_template_ids'] ) && is_array( self::$plan['preload_template_ids'] ) ) {
 			foreach ( self::$plan['preload_template_ids'] as $id ) {
-				$ids[] = (int) $id;
+				if ( ! isset( $ids[ (int) $id ] ) ) {
+					$ids[ (int) $id ] = '';
+				}
 			}
 		}
-		foreach ( array_unique( $ids ) as $id ) {
+		foreach ( $ids as $id => $location ) {
 			if ( $id > 0 ) {
-				self::enqueue_printed_document( $id, false );
+				self::enqueue_printed_document( (int) $id, false, $location );
 			}
 		}
 		self::suppress_replaced_documents();
@@ -1196,19 +1423,78 @@ class RWGO_Theme_Context {
 	}
 
 	/**
-	 * @param int  $post_id   Document ID.
-	 * @param bool $print_now Print the handle when the head has closed.
+	 * Enqueue the Elementor document CSS for a template this response prints.
+	 *
+	 * On a request that has a current post this is the 0.5.10 path, unchanged.
+	 *
+	 * Without a current post (an archive, author, search, or 404 page with no
+	 * posts) Elementor Pro still asks about every candidate template in every
+	 * location, and Post CSS generation for a template that uses third-party
+	 * dynamic tags (ACPT getCurrentPostId()) needs a post. A body template is
+	 * not printed there, so it is skipped and recorded. A header or footer is
+	 * printed, so its CSS is rendered with the template document as $post for
+	 * the duration of the call and the previous $post is restored afterwards.
+	 * A Throwable from any of it is caught, logged, and skipped.
+	 *
+	 * @param int    $post_id   Document ID.
+	 * @param bool   $print_now Print the handle when the head has closed.
+	 * @param string $location  Theme Builder location when known.
 	 * @return bool
 	 */
-	public static function enqueue_printed_document( $post_id, $print_now = false ) {
+	public static function enqueue_printed_document( $post_id, $print_now = false, $location = '' ) {
 		$post_id = (int) $post_id;
 		if ( $post_id <= 0 ) {
 			return false;
 		}
+		$swap_post = false;
+		if ( ! self::current_request_has_post() ) {
+			if ( self::template_sync_requires_current_post( $post_id, $location ) ) {
+				self::record_skipped_location_template_sync(
+					$post_id,
+					self::no_current_post_skip_reason(),
+					self::skip_log_context_type()
+				);
+				return false;
+			}
+			$swap_post = true;
+		}
+		$had_post = array_key_exists( 'post', $GLOBALS );
+		$previous = $had_post ? $GLOBALS['post'] : null;
+		try {
+			if ( $swap_post ) {
+				self::use_template_as_current_post( $post_id );
+			}
+			return self::render_printed_document( $post_id, $print_now );
+		} catch ( \Throwable $e ) {
+			self::record_skipped_location_template_sync(
+				$post_id,
+				self::render_failed_skip_reason( $e ),
+				'render-failed'
+			);
+			return false;
+		} finally {
+			if ( $swap_post ) {
+				if ( $had_post ) {
+					$GLOBALS['post'] = $previous;
+				} else {
+					unset( $GLOBALS['post'] );
+				}
+			}
+		}
+	}
+
+	/**
+	 * The 0.5.10 render path for one template.
+	 *
+	 * @param int  $post_id   Document ID.
+	 * @param bool $print_now Print the handle when the head has closed.
+	 * @return bool
+	 */
+	private static function render_printed_document( $post_id, $print_now ) {
 		if ( function_exists( 'apply_filters' ) && apply_filters( 'rwgo_enqueue_document_css', false, $post_id, (bool) $print_now ) ) {
 			return true;
 		}
-		if ( ! class_exists( '\Elementor\Core\Files\CSS\Post', false ) ) {
+		if ( ! class_exists( '\\Elementor\\Core\\Files\\CSS\\Post', false ) ) {
 			return false;
 		}
 		$css = new \Elementor\Core\Files\CSS\Post( $post_id );
@@ -1225,6 +1511,25 @@ class RWGO_Theme_Context {
 	}
 
 	/**
+	 * Make the template document the global $post so code that type-hints
+	 * WP_Post has one. The caller restores the previous value. When the
+	 * template cannot be loaded $post is left alone and the Throwable catch in
+	 * the caller applies.
+	 *
+	 * @param int $post_id Template document ID.
+	 * @return void
+	 */
+	private static function use_template_as_current_post( $post_id ) {
+		$context = function_exists( 'get_post' ) ? get_post( (int) $post_id ) : null;
+		if ( function_exists( 'apply_filters' ) ) {
+			$context = apply_filters( 'rwgo_document_css_context_post', $context, (int) $post_id );
+		}
+		if ( self::is_post_like( $context ) ) {
+			$GLOBALS['post'] = $context;
+		}
+	}
+
+	/**
 	 * Register Elementor's frontend styles and scripts for a header or footer
 	 * that is printed from a location rather than from the current post.
 	 *
@@ -1238,10 +1543,18 @@ class RWGO_Theme_Context {
 		if ( ! is_object( $frontend ) ) {
 			return;
 		}
-		foreach ( array( 'register_styles', 'register_scripts', 'enqueue_styles', 'enqueue_scripts' ) as $method ) {
-			if ( method_exists( $frontend, $method ) ) {
-				$frontend->{$method}();
+		try {
+			foreach ( array( 'register_styles', 'register_scripts', 'enqueue_styles', 'enqueue_scripts' ) as $method ) {
+				if ( method_exists( $frontend, $method ) ) {
+					$frontend->{$method}();
+				}
 			}
+		} catch ( \Throwable $e ) {
+			self::record_skipped_location_template_sync(
+				0,
+				self::render_failed_skip_reason( $e ),
+				'frontend-stack'
+			);
 		}
 	}
 
