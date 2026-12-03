@@ -4,7 +4,7 @@ Requires at least: 6.2
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
-Stable tag: 0.5.10
+Stable tag: 0.5.11
 
 AI-assisted conversion optimisation and experiments on ReactWoo Geo Core. Includes merged Geo AI (review, recommendations, drafts) in the Optimise hub.
 
@@ -24,6 +24,9 @@ See Geo Core `docs/phases/phase-6.md` for the author checklist, `docs/MERGE-GEO-
 2. Activate this plugin.
 
 == Changelog ==
+
+= 0.5.11 =
+* **Fix:** Location template CSS is not rendered when the request has no current post, such as archives and author pages. The skip is recorded for administrators and written to the debug log. A third-party error during that render is caught so the page can still load. Header and footer assignment is unchanged.
 
 = 0.5.10 =
 * **Change:** The site-wide test screen is grouped into six sections. Pages, headers, footers, and product templates are chosen with search, not typed IDs. The saved experiment is the same option and format as before.

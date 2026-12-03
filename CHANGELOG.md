@@ -5,6 +5,11 @@ All notable changes to **reactwoo-geo-optimise** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.11] - 2026-12-03
+
+### Fixed
+- Location template CSS is not rendered when the request has no current post, such as archives and author pages. The skip is recorded for administrators and written to the debug log. A third-party error during that render is caught so the page can still load. Header and footer assignment is unchanged.
+
 ## [0.5.10] - 2026-11-10
 
 ### Changed

@@ -1123,6 +1123,206 @@ class RWGO_Theme_Context {
 	}
 
 	/**
+	 * True when the request has a current post. Archives, author pages, and
+	 * other non-singular queries do not. When WordPress query helpers are
+	 * unavailable the result is true so callers can still attempt a render.
+	 *
+	 * @return bool
+	 */
+	public static function current_request_has_post() {
+		$has = true;
+		if ( function_exists( 'get_queried_object' ) ) {
+			$object = get_queried_object();
+			if ( self::is_post_like( $object ) ) {
+				$has = true;
+			} elseif ( is_object( $object ) || null === $object || false === $object ) {
+				$has = false;
+			}
+		}
+		if ( ! $has && function_exists( 'get_post' ) && self::is_post_like( get_post() ) ) {
+			$has = true;
+		}
+		if ( ! $has && isset( $GLOBALS['post'] ) && self::is_post_like( $GLOBALS['post'] ) ) {
+			$has = true;
+		}
+		if ( function_exists( 'is_singular' ) && ! function_exists( 'get_queried_object' ) && ! function_exists( 'get_post' ) ) {
+			$has = (bool) is_singular();
+		}
+		if ( function_exists( 'apply_filters' ) ) {
+			return (bool) apply_filters( 'rwgo_location_template_has_current_post', $has );
+		}
+		return $has;
+	}
+
+	/**
+	 * @param mixed $value Value.
+	 * @return bool
+	 */
+	private static function is_post_like( $value ) {
+		if ( ! is_object( $value ) ) {
+			return false;
+		}
+		if ( class_exists( 'WP_Post', false ) && ! $value instanceof \WP_Post ) {
+			return false;
+		}
+		return isset( $value->ID ) && (int) $value->ID > 0;
+	}
+
+	/**
+	 * @return string
+	 */
+	public static function no_current_post_skip_reason() {
+		return 'no current post (archive/author context)';
+	}
+
+	/**
+	 * @param int    $template_id Template that would have been synced.
+	 * @param string $reason      Why the sync was skipped.
+	 * @return string
+	 */
+	public static function skipped_location_template_sync_message( $template_id, $reason ) {
+		return sprintf(
+			'Geo Optimise skipped location template sync for template %d: %s',
+			(int) $template_id,
+			(string) $reason
+		);
+	}
+
+	/**
+	 * Last skip recorded for administrators. Empty when none is stored.
+	 *
+	 * @return array{message:string,template_id:int,reason:string,context:string,time:int}|array{}
+	 */
+	public static function last_skipped_template_sync() {
+		if ( ! function_exists( 'get_transient' ) ) {
+			return array();
+		}
+		$note = get_transient( 'rwgo_location_template_last_skip' );
+		if ( ! is_array( $note ) || empty( $note['message'] ) ) {
+			return array();
+		}
+		return $note;
+	}
+
+	/**
+	 * Admin-only diagnostic string for the last skip, including the time.
+	 *
+	 * @return string
+	 */
+	public static function last_skipped_template_sync_message() {
+		$note = self::last_skipped_template_sync();
+		if ( empty( $note['message'] ) ) {
+			return '';
+		}
+		$message = (string) $note['message'];
+		if ( ! empty( $note['time'] ) && is_numeric( $note['time'] ) ) {
+			$time = (int) $note['time'];
+			if ( function_exists( 'wp_date' ) ) {
+				$formatted = (string) wp_date( 'Y-m-d H:i:s', $time );
+			} else {
+				$formatted = gmdate( 'Y-m-d H:i:s', $time ) . ' UTC';
+			}
+			if ( '' !== $formatted ) {
+				$message .= ' (' . $formatted . ')';
+			}
+		}
+		return $message;
+	}
+
+	/**
+	 * @param \Throwable $error Render error.
+	 * @return string
+	 */
+	private static function render_failed_skip_reason( $error ) {
+		$detail = is_object( $error ) ? get_class( $error ) : 'Throwable';
+		$raw    = is_object( $error ) && method_exists( $error, 'getMessage' ) ? (string) $error->getMessage() : '';
+		if ( function_exists( 'wp_strip_all_tags' ) ) {
+			$raw = wp_strip_all_tags( $raw );
+		} else {
+			$raw = strip_tags( $raw );
+		}
+		$raw = trim( (string) preg_replace( '/\s+/', ' ', $raw ) );
+		if ( strlen( $raw ) > 160 ) {
+			$raw = substr( $raw, 0, 157 ) . '...';
+		}
+		if ( '' !== $raw ) {
+			$detail .= ': ' . $raw;
+		}
+		return 'render failed (' . $detail . ')';
+	}
+
+	/**
+	 * @param int    $template_id Template ID.
+	 * @param string $reason      Why the sync was skipped.
+	 * @param string $context     Rate-limit bucket, e.g. author or render-failed.
+	 * @return void
+	 */
+	public static function record_skipped_location_template_sync( $template_id, $reason, $context = 'no-post' ) {
+		$template_id = (int) $template_id;
+		$reason      = (string) $reason;
+		$context     = function_exists( 'sanitize_key' ) ? sanitize_key( (string) $context ) : preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $context ) );
+		if ( '' === $context ) {
+			$context = 'no-post';
+		}
+		$message = self::skipped_location_template_sync_message( $template_id, $reason );
+		$note    = array(
+			'message'     => $message,
+			'template_id' => $template_id,
+			'reason'      => $reason,
+			'context'     => $context,
+			'time'        => time(),
+		);
+		if ( function_exists( 'set_transient' ) ) {
+			$ttl = defined( 'WEEK_IN_SECONDS' ) ? WEEK_IN_SECONDS : 7 * 24 * 3600;
+			set_transient( 'rwgo_location_template_last_skip', $note, $ttl );
+		}
+		self::maybe_log_skipped_location_template_sync( $message, $context );
+	}
+
+	/**
+	 * @return string
+	 */
+	private static function skip_log_context_type() {
+		if ( function_exists( 'is_author' ) && is_author() ) {
+			return 'author';
+		}
+		if ( function_exists( 'is_post_type_archive' ) && is_post_type_archive() ) {
+			return 'post-type-archive';
+		}
+		if ( function_exists( 'is_archive' ) && is_archive() ) {
+			return 'archive';
+		}
+		if ( function_exists( 'is_home' ) && is_home() ) {
+			return 'home';
+		}
+		if ( function_exists( 'is_search' ) && is_search() ) {
+			return 'search';
+		}
+		return 'no-post';
+	}
+
+	/**
+	 * @param string $message Rate-limited log line.
+	 * @param string $context Context bucket.
+	 * @return void
+	 */
+	private static function maybe_log_skipped_location_template_sync( $message, $context ) {
+		if ( ! defined( 'WP_DEBUG_LOG' ) || ! WP_DEBUG_LOG ) {
+			return;
+		}
+		$key = 'rwgo_location_template_skip_log_' . $context;
+		if ( function_exists( 'get_transient' ) && get_transient( $key ) ) {
+			return;
+		}
+		if ( function_exists( 'set_transient' ) ) {
+			$ttl = defined( 'HOUR_IN_SECONDS' ) ? HOUR_IN_SECONDS : 3600;
+			set_transient( $key, 1, $ttl );
+		}
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- intentional when WP_DEBUG_LOG.
+		error_log( $message );
+	}
+
+	/**
 	 * Queue CSS for the templates this response will print. Runs on
 	 * `wp_enqueue_scripts`, before `wp_head`.
 	 *
@@ -1205,23 +1405,43 @@ class RWGO_Theme_Context {
 		if ( $post_id <= 0 ) {
 			return false;
 		}
+		if ( ! self::current_request_has_post() ) {
+			self::record_skipped_location_template_sync(
+				$post_id,
+				self::no_current_post_skip_reason(),
+				self::skip_log_context_type()
+			);
+			return false;
+		}
 		if ( function_exists( 'apply_filters' ) && apply_filters( 'rwgo_enqueue_document_css', false, $post_id, (bool) $print_now ) ) {
 			return true;
 		}
-		if ( ! class_exists( '\Elementor\Core\Files\CSS\Post', false ) ) {
+		try {
+			if ( function_exists( 'apply_filters' ) ) {
+				apply_filters( 'rwgo_before_enqueue_document_css', $post_id, (bool) $print_now );
+			}
+			if ( ! class_exists( '\Elementor\Core\Files\CSS\Post', false ) ) {
+				return false;
+			}
+			$css = new \Elementor\Core\Files\CSS\Post( $post_id );
+			if ( ! is_object( $css ) || ! method_exists( $css, 'enqueue' ) ) {
+				return false;
+			}
+			$css->enqueue();
+			$handle = self::elementor_style_handle( $post_id );
+			if ( $print_now && function_exists( 'wp_print_styles' ) ) {
+				wp_print_styles( $handle );
+			}
+			self::enqueue_document_runtime( $post_id );
+			return true;
+		} catch ( \Throwable $e ) {
+			self::record_skipped_location_template_sync(
+				$post_id,
+				self::render_failed_skip_reason( $e ),
+				'render-failed'
+			);
 			return false;
 		}
-		$css = new \Elementor\Core\Files\CSS\Post( $post_id );
-		if ( ! is_object( $css ) || ! method_exists( $css, 'enqueue' ) ) {
-			return false;
-		}
-		$css->enqueue();
-		$handle = self::elementor_style_handle( $post_id );
-		if ( $print_now && function_exists( 'wp_print_styles' ) ) {
-			wp_print_styles( $handle );
-		}
-		self::enqueue_document_runtime( $post_id );
-		return true;
 	}
 
 	/**
@@ -1238,10 +1458,18 @@ class RWGO_Theme_Context {
 		if ( ! is_object( $frontend ) ) {
 			return;
 		}
-		foreach ( array( 'register_styles', 'register_scripts', 'enqueue_styles', 'enqueue_scripts' ) as $method ) {
-			if ( method_exists( $frontend, $method ) ) {
-				$frontend->{$method}();
+		try {
+			foreach ( array( 'register_styles', 'register_scripts', 'enqueue_styles', 'enqueue_scripts' ) as $method ) {
+				if ( method_exists( $frontend, $method ) ) {
+					$frontend->{$method}();
+				}
 			}
+		} catch ( \Throwable $e ) {
+			self::record_skipped_location_template_sync(
+				0,
+				self::render_failed_skip_reason( $e ),
+				'frontend-stack'
+			);
 		}
 	}
 
