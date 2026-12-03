@@ -4,7 +4,7 @@ Requires at least: 6.2
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
-Stable tag: 0.5.11
+Stable tag: 0.5.12
 
 AI-assisted conversion optimisation and experiments on ReactWoo Geo Core. Includes merged Geo AI (review, recommendations, drafts) in the Optimise hub.
 
@@ -25,8 +25,12 @@ See Geo Core `docs/phases/phase-6.md` for the author checklist, `docs/MERGE-GEO-
 
 == Changelog ==
 
+= 0.5.12 =
+* **Fix:** Location template CSS is not rendered for body and other non-chrome templates when the request has no current post, such as archives and author pages. A third-party error during that render is caught so the page can still load. The skip is recorded for administrators and written to the debug log.
+* **Fix:** Header and footer documents still enqueue their Elementor CSS on those requests, including V4 local and global styles, using the template document as the post context. 0.5.11 was not released: it skipped CSS for every template without a current post, so a variant header or footer could print without those styles.
+
 = 0.5.11 =
-* **Fix:** Location template CSS is not rendered when the request has no current post, such as archives and author pages. The skip is recorded for administrators and written to the debug log. A third-party error during that render is caught so the page can still load. Header and footer assignment is unchanged.
+* Not released. Replaced by 0.5.12. The no-current-post CSS skip also skipped header and footer styles on archives and author pages.
 
 = 0.5.10 =
 * **Change:** The site-wide test screen is grouped into six sections. Pages, headers, footers, and product templates are chosen with search, not typed IDs. The saved experiment is the same option and format as before.

@@ -942,7 +942,7 @@ class RWGO_Theme_Context {
 		if ( ! is_array( self::$plan ) ) {
 			$id = self::restore_unserved_template( $template_id, self::$guard, false );
 			if ( $id !== $template_id ) {
-				self::sync_printed_document_css( $template_id, $id );
+				self::sync_printed_document_css( $template_id, $id, $location );
 			}
 			return $id;
 		}
@@ -980,7 +980,7 @@ class RWGO_Theme_Context {
 		if ( function_exists( 'apply_filters' ) ) {
 			$id = (int) apply_filters( 'rwgo_theme_location_template_id', $id, $location, self::$plan );
 		}
-		self::sync_printed_document_css( $selected, (int) $id );
+		self::sync_printed_document_css( $selected, (int) $id, $location );
 		return $id;
 	}
 
@@ -1111,14 +1111,14 @@ class RWGO_Theme_Context {
 	 * @param int $printed_id  Template this arm prints.
 	 * @return void
 	 */
-	public static function sync_printed_document_css( $replaced_id, $printed_id ) {
+	public static function sync_printed_document_css( $replaced_id, $printed_id, $location = '' ) {
 		$head_done = function_exists( 'did_action' ) && did_action( 'wp_head' );
 		$actions   = self::document_asset_actions( $printed_id, $replaced_id, $head_done );
 		foreach ( $actions['suppress'] as $id ) {
 			self::suppress_document_css( (int) $id );
 		}
 		foreach ( $actions['enqueue'] as $id ) {
-			self::enqueue_printed_document( (int) $id, ! empty( $actions['print_late'] ) );
+			self::enqueue_printed_document( (int) $id, ! empty( $actions['print_late'] ), $location );
 		}
 	}
 
@@ -1152,6 +1152,28 @@ class RWGO_Theme_Context {
 			return (bool) apply_filters( 'rwgo_location_template_has_current_post', $has );
 		}
 		return $has;
+	}
+
+	/**
+	 * Header and footer documents carry their own styles. Body and other
+	 * location templates still need a current post before their CSS is rendered.
+	 *
+	 * @param int    $template_id Template ID.
+	 * @param string $location    Theme Builder location, if known.
+	 * @return bool
+	 */
+	public static function template_sync_requires_current_post( $template_id, $location = '' ) {
+		$location    = function_exists( 'sanitize_key' ) ? sanitize_key( (string) $location ) : preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $location ) );
+		$template_id = (int) $template_id;
+		if ( in_array( $location, array( 'header', 'footer' ), true ) ) {
+			return false;
+		}
+		if ( is_array( self::$plan ) && $template_id > 0 ) {
+			if ( (int) ( self::$plan['header'] ?? 0 ) === $template_id || (int) ( self::$plan['footer'] ?? 0 ) === $template_id ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -1335,20 +1357,35 @@ class RWGO_Theme_Context {
 		if ( ! empty( self::$plan['header'] ) || ! empty( self::$plan['footer'] ) ) {
 			self::enqueue_elementor_frontend_stack();
 		}
-		$ids = array();
-		foreach ( array( 'swap_page_id', 'header', 'footer' ) as $key ) {
-			if ( ! empty( self::$plan[ $key ] ) ) {
-				$ids[] = (int) self::$plan[ $key ];
+		$queued = array();
+		foreach ( array( 'header', 'footer' ) as $location ) {
+			$id = (int) ( self::$plan[ $location ] ?? 0 );
+			if ( $id > 0 ) {
+				self::enqueue_printed_document( $id, false, $location );
+				$queued[ $id ] = true;
+			}
+		}
+		if ( ! empty( self::$plan['swap_page_id'] ) ) {
+			$id = (int) self::$plan['swap_page_id'];
+			if ( $id > 0 && empty( $queued[ $id ] ) ) {
+				self::enqueue_printed_document( $id, false, 'single' );
+				$queued[ $id ] = true;
 			}
 		}
 		if ( ! empty( self::$plan['preload_template_ids'] ) && is_array( self::$plan['preload_template_ids'] ) ) {
 			foreach ( self::$plan['preload_template_ids'] as $id ) {
-				$ids[] = (int) $id;
-			}
-		}
-		foreach ( array_unique( $ids ) as $id ) {
-			if ( $id > 0 ) {
-				self::enqueue_printed_document( $id, false );
+				$id = (int) $id;
+				if ( $id <= 0 || ! empty( $queued[ $id ] ) ) {
+					continue;
+				}
+				$location = '';
+				if ( (int) ( self::$plan['header'] ?? 0 ) === $id ) {
+					$location = 'header';
+				} elseif ( (int) ( self::$plan['footer'] ?? 0 ) === $id ) {
+					$location = 'footer';
+				}
+				self::enqueue_printed_document( $id, false, $location );
+				$queued[ $id ] = true;
 			}
 		}
 		self::suppress_replaced_documents();
@@ -1400,12 +1437,12 @@ class RWGO_Theme_Context {
 	 * @param bool $print_now Print the handle when the head has closed.
 	 * @return bool
 	 */
-	public static function enqueue_printed_document( $post_id, $print_now = false ) {
+	public static function enqueue_printed_document( $post_id, $print_now = false, $location = '' ) {
 		$post_id = (int) $post_id;
 		if ( $post_id <= 0 ) {
 			return false;
 		}
-		if ( ! self::current_request_has_post() ) {
+		if ( ! self::current_request_has_post() && self::template_sync_requires_current_post( $post_id, $location ) ) {
 			self::record_skipped_location_template_sync(
 				$post_id,
 				self::no_current_post_skip_reason(),
@@ -1413,27 +1450,35 @@ class RWGO_Theme_Context {
 			);
 			return false;
 		}
-		if ( function_exists( 'apply_filters' ) && apply_filters( 'rwgo_enqueue_document_css', false, $post_id, (bool) $print_now ) ) {
-			return true;
-		}
 		try {
-			if ( function_exists( 'apply_filters' ) ) {
-				apply_filters( 'rwgo_before_enqueue_document_css', $post_id, (bool) $print_now );
-			}
-			if ( ! class_exists( '\Elementor\Core\Files\CSS\Post', false ) ) {
-				return false;
-			}
-			$css = new \Elementor\Core\Files\CSS\Post( $post_id );
-			if ( ! is_object( $css ) || ! method_exists( $css, 'enqueue' ) ) {
-				return false;
-			}
-			$css->enqueue();
-			$handle = self::elementor_style_handle( $post_id );
-			if ( $print_now && function_exists( 'wp_print_styles' ) ) {
-				wp_print_styles( $handle );
-			}
-			self::enqueue_document_runtime( $post_id );
-			return true;
+			return (bool) self::with_document_css_context(
+				$post_id,
+				static function () use ( $post_id, $print_now ) {
+					if ( function_exists( 'apply_filters' ) ) {
+						apply_filters( 'rwgo_before_enqueue_document_css', $post_id, (bool) $print_now );
+					}
+					$handled = function_exists( 'apply_filters' ) && apply_filters( 'rwgo_enqueue_document_css', false, $post_id, (bool) $print_now );
+					$enqueued = (bool) $handled;
+					if ( ! $handled && class_exists( '\Elementor\Core\Files\CSS\Post', false ) ) {
+						$css = new \Elementor\Core\Files\CSS\Post( $post_id );
+						if ( is_object( $css ) && method_exists( $css, 'enqueue' ) ) {
+							$css->enqueue();
+							$enqueued = true;
+						}
+					}
+					self::enqueue_atomic_document_styles( $post_id );
+					if ( ! $handled ) {
+						self::enqueue_document_runtime( $post_id );
+					}
+					if ( $print_now && function_exists( 'wp_print_styles' ) ) {
+						wp_print_styles( self::elementor_style_handle( $post_id ) );
+						foreach ( self::atomic_style_handles( $post_id ) as $handle ) {
+							wp_print_styles( $handle );
+						}
+					}
+					return $enqueued;
+				}
+			);
 		} catch ( \Throwable $e ) {
 			self::record_skipped_location_template_sync(
 				$post_id,
@@ -1441,6 +1486,111 @@ class RWGO_Theme_Context {
 				'render-failed'
 			);
 			return false;
+		}
+	}
+
+	/**
+	 * Run a document CSS enqueue with the template post as $post so third-party
+	 * code that type-hints WP_Post (for example ACPT getCurrentPostId()) does
+	 * not see the empty queried object on archives and author pages.
+	 *
+	 * @param int      $post_id  Template document ID.
+	 * @param callable $callback Work to run in that context.
+	 * @return mixed
+	 */
+	public static function with_document_css_context( $post_id, $callback ) {
+		$post_id     = (int) $post_id;
+		$context     = null;
+		if ( function_exists( 'get_post' ) ) {
+			$context = get_post( $post_id );
+		}
+		if ( function_exists( 'apply_filters' ) ) {
+			$context = apply_filters( 'rwgo_document_css_context_post', $context, $post_id );
+		}
+		$had_post  = array_key_exists( 'post', $GLOBALS );
+		$previous  = $GLOBALS['post'] ?? null;
+		$switched  = false;
+		if ( self::is_post_like( $context ) ) {
+			$GLOBALS['post'] = $context;
+			$switched        = true;
+		}
+		try {
+			return $callback();
+		} finally {
+			if ( $switched ) {
+				if ( $had_post ) {
+					$GLOBALS['post'] = $previous;
+				} else {
+					unset( $GLOBALS['post'] );
+				}
+			}
+		}
+	}
+
+	/**
+	 * Register the document with Elementor's Atomic styles manager, then enqueue
+	 * its local- and global- frontend styles. Frontend::enqueue_styles() fires
+	 * elementor/frontend/after_enqueue_post_styles once, often before a swapped
+	 * header or footer is known, so the hooks are sent again for this ID.
+	 *
+	 * @param int $post_id Template ID.
+	 * @return void
+	 */
+	public static function enqueue_atomic_document_styles( $post_id ) {
+		$post_id = (int) $post_id;
+		if ( $post_id <= 0 ) {
+			return;
+		}
+		if ( function_exists( 'do_action' ) ) {
+			do_action( 'elementor/post/render', $post_id );
+			do_action( 'elementor/frontend/after_enqueue_post_styles' );
+		}
+		self::enqueue_cached_atomic_style_files( $post_id );
+		if ( function_exists( 'apply_filters' ) ) {
+			apply_filters( 'rwgo_enqueue_atomic_document_styles', $post_id );
+		}
+	}
+
+	/**
+	 * @param int $post_id Template ID.
+	 * @return array<int, string>
+	 */
+	public static function atomic_style_handles( $post_id ) {
+		$post_id = (int) $post_id;
+		$handles = array();
+		foreach ( array( 'local', 'global' ) as $scope ) {
+			foreach ( array( 'desktop', 'tablet', 'mobile' ) as $breakpoint ) {
+				$handles[] = $scope . '-' . $post_id . '-frontend-' . $breakpoint;
+			}
+		}
+		return $handles;
+	}
+
+	/**
+	 * Enqueue already-generated Atomic CSS files when the official hooks did
+	 * not register them. Files live at uploads/elementor/css/.
+	 *
+	 * @param int $post_id Template ID.
+	 * @return void
+	 */
+	private static function enqueue_cached_atomic_style_files( $post_id ) {
+		if ( ! defined( 'WP_CONTENT_DIR' ) || ! function_exists( 'wp_enqueue_style' ) || ! function_exists( 'content_url' ) ) {
+			return;
+		}
+		$dir  = WP_CONTENT_DIR . '/uploads/elementor/css';
+		$base = content_url( 'uploads/elementor/css' );
+		foreach ( self::atomic_style_handles( $post_id ) as $handle ) {
+			if ( function_exists( 'wp_style_is' ) && ( wp_style_is( $handle, 'enqueued' ) || wp_style_is( $handle, 'registered' ) ) ) {
+				if ( function_exists( 'wp_enqueue_style' ) ) {
+					wp_enqueue_style( $handle );
+				}
+				continue;
+			}
+			$path = $dir . '/' . $handle . '.css';
+			if ( ! is_readable( $path ) ) {
+				continue;
+			}
+			wp_enqueue_style( $handle, $base . '/' . $handle . '.css', array(), (string) filemtime( $path ), 'all' );
 		}
 	}
 

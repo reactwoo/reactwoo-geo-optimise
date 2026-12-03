@@ -5,10 +5,18 @@ All notable changes to **reactwoo-geo-optimise** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.11] - 2026-12-03
+## [0.5.12] - 2026-12-03
 
 ### Fixed
-- Location template CSS is not rendered when the request has no current post, such as archives and author pages. The skip is recorded for administrators and written to the debug log. A third-party error during that render is caught so the page can still load. Header and footer assignment is unchanged.
+- Location template CSS is not rendered for body and other non-chrome templates when the request has no current post, such as archives and author pages. A third-party error during that render is caught so the page can still load. The skip is recorded for administrators and written to the debug log.
+- Header and footer documents still enqueue their Elementor CSS on those requests, including V4 local and global styles, using the template document as the post context. 0.5.11 was not released: it skipped CSS for every template without a current post, so a variant header or footer could print without those styles.
+
+## [0.5.11] - 2026-12-03
+
+Not released. Replaced by 0.5.12.
+
+### Fixed
+- Location template CSS is not rendered when the request has no current post, such as archives and author pages. The skip is recorded for administrators and written to the debug log. A third-party error during that render is caught so the page can still load. Header and footer assignment is unchanged. This also skipped header and footer CSS, which 0.5.12 restores.
 
 ## [0.5.10] - 2026-11-10
 

@@ -1,6 +1,6 @@
 # ReactWoo Geo Optimise
 
-**Version:** 0.5.11  
+**Version:** 0.5.12  
 **Plugin slug:** `reactwoo-geo-optimise`
 
 ## Overview
