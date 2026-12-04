@@ -4,7 +4,7 @@ Requires at least: 6.2
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
-Stable tag: 0.5.10
+Stable tag: 0.5.13
 
 AI-assisted conversion optimisation and experiments on ReactWoo Geo Core. Includes merged Geo AI (review, recommendations, drafts) in the Optimise hub.
 
@@ -24,6 +24,11 @@ See Geo Core `docs/phases/phase-6.md` for the author checklist, `docs/MERGE-GEO-
 2. Activate this plugin.
 
 == Changelog ==
+
+= 0.5.13 =
+* **Fix:** A site-wide test no longer causes a 500 error on pages with no current post (empty archives, author pages, search, 404). Body templates are skipped on those requests. Header and footer templates are still rendered as themselves, and only their own CSS is enqueued. Any error while rendering template CSS is caught and the template is skipped.
+* **Add:** When a template is skipped, an admin-only note on the Optimisation settings screen says which one and why. One rate-limited line per hour goes to the PHP error log when `WP_DEBUG_LOG` is on. Nothing is printed publicly.
+* **Note:** 0.5.11 and 0.5.12 were never released. On a request with a current post, template CSS renders exactly as in 0.5.10.
 
 = 0.5.10 =
 * **Change:** The site-wide test screen is grouped into six sections. Pages, headers, footers, and product templates are chosen with search, not typed IDs. The saved experiment is the same option and format as before.
