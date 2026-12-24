@@ -19,7 +19,10 @@
  *
  * Delivered arms are also kept in a signed, HttpOnly cookie (rwgo_dlv) so that
  * conversions sent later through REST, including from cached pages, can be
- * checked against a real delivery. The cookie is only written when it changes.
+ * checked against a real delivery. Each entry carries the experiment's
+ * measurement epoch: after an epoch change (restart, allocation change) an
+ * older delivery no longer attributes conversions until the visitor is
+ * delivered again. The cookie is only written when it changes.
  *
  * @package ReactWooGeoOptimise
  */
@@ -45,7 +48,7 @@ final class RWGO_Delivery {
 	/**
 	 * Delivered arms read from or written to the cookie this request.
 	 *
-	 * @var array<string, string>|null
+	 * @var array<string, array{a:string, e:int}>|null
 	 */
 	private static $delivered_map = null;
 
@@ -212,7 +215,20 @@ final class RWGO_Delivery {
 	public static function delivered_arm( $experiment_key ) {
 		$key = sanitize_key( (string) $experiment_key );
 		$map = self::delivered_map();
-		return isset( $map[ $key ] ) ? (string) $map[ $key ] : '';
+		if ( ! isset( $map[ $key ] ) || $map[ $key ]['e'] !== self::epoch_for( $key ) ) {
+			return '';
+		}
+		return $map[ $key ]['a'];
+	}
+
+	/**
+	 * Current measurement epoch for a key (1 when epochs are unavailable).
+	 *
+	 * @param string $key Key.
+	 * @return int
+	 */
+	private static function epoch_for( $key ) {
+		return class_exists( 'RWGO_Measurement_Epochs', false ) ? max( 1, (int) RWGO_Measurement_Epochs::current_epoch( $key ) ) : 1;
 	}
 
 	/**
@@ -262,7 +278,7 @@ final class RWGO_Delivery {
 	}
 
 	/**
-	 * @return array<string, string>
+	 * @return array<string, array{a:string, e:int}>
 	 */
 	private static function delivered_map() {
 		if ( null !== self::$delivered_map ) {
@@ -281,8 +297,9 @@ final class RWGO_Delivery {
 		$dec  = is_string( $json ) ? json_decode( $json, true ) : null;
 		if ( is_array( $dec ) ) {
 			foreach ( $dec as $k => $v ) {
-				if ( is_string( $k ) && is_string( $v ) && '' !== sanitize_key( $k ) && '' !== sanitize_key( $v ) ) {
-					self::$delivered_map[ sanitize_key( $k ) ] = sanitize_key( $v );
+				// Entries without an epoch are never trusted.
+				if ( is_string( $k ) && '' !== sanitize_key( $k ) && is_array( $v ) && isset( $v['a'], $v['e'] ) && is_string( $v['a'] ) && '' !== sanitize_key( $v['a'] ) && is_int( $v['e'] ) && $v['e'] >= 1 ) {
+					self::$delivered_map[ sanitize_key( $k ) ] = array( 'a' => sanitize_key( $v['a'] ), 'e' => $v['e'] );
 				}
 			}
 		}
@@ -295,11 +312,12 @@ final class RWGO_Delivery {
 	 * @return void
 	 */
 	private static function remember_delivered( $key, $arm ) {
-		$map = self::delivered_map();
-		if ( '' === $key || '' === $arm || ( isset( $map[ $key ] ) && $map[ $key ] === $arm ) ) {
+		$map   = self::delivered_map();
+		$epoch = self::epoch_for( $key );
+		if ( '' === $key || '' === $arm || ( isset( $map[ $key ] ) && $map[ $key ]['a'] === $arm && $map[ $key ]['e'] === $epoch ) ) {
 			return;
 		}
-		$map[ $key ] = $arm;
+		$map[ $key ] = array( 'a' => $arm, 'e' => $epoch );
 		if ( count( $map ) > self::MAX_ENTRIES ) {
 			$map = array_slice( $map, -self::MAX_ENTRIES, null, true );
 		}

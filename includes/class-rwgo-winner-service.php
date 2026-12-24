@@ -298,8 +298,9 @@ class RWGO_Winner_Service {
 		// D1: periods flagged unreliable never count towards a winner. Assignment
 		// totals have no timestamps and cannot be filtered, so a test with flagged
 		// history is judged on valid-period exposures only.
-		$integrity      = class_exists( 'RWGO_Measurement_Epochs', false ) ? RWGO_Measurement_Epochs::summary( $key ) : array( 'status' => 'valid', 'unreliable' => array(), 'notice' => '' );
-		$valid_required = ! empty( $integrity['unreliable'] );
+		$integrity      = class_exists( 'RWGO_Measurement_Epochs', false ) ? RWGO_Measurement_Epochs::summary( $key ) : array( 'status' => 'valid', 'unreliable' => array(), 'valid_since' => '', 'fail_closed' => false, 'notice' => '' );
+		$valid_required = ! empty( $integrity['fail_closed'] ) || ! empty( $integrity['unreliable'] ) || '' !== (string) ( $integrity['valid_since'] ?? '' );
+		$integrity['valid_required'] = $valid_required;
 
 		if ( $conversion_mode ) {
 			$by_variant = RWGO_Event_Store::count_total_conversions_by_variant( $key, $config, array_keys( $rows ), true );

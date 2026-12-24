@@ -80,7 +80,8 @@ class RWGO_Winner_Policy {
 		$c_c = $control ? (int) ( $control['completions'] ?? 0 ) : 0;
 		$c_b = $var_b ? (int) ( $var_b['completions'] ?? 0 ) : 0;
 
-		$valid_required = ! empty( $analysis['measurement_integrity']['unreliable'] );
+		$valid_required = ! empty( $analysis['measurement_integrity']['valid_required'] );
+		$fail_closed    = ! empty( $analysis['measurement_integrity']['fail_closed'] );
 		if ( $valid_required ) {
 			// D1: assignment totals include unreliable periods; never fall back to them.
 			$n_c = 0;
@@ -97,7 +98,14 @@ class RWGO_Winner_Policy {
 			}
 		}
 
-		if ( $valid_required ) {
+		if ( $fail_closed ) {
+			$ready   = false;
+			$gates[] = self::gate(
+				'measurement_integrity',
+				false,
+				__( 'Measurement records for this test are not confirmed yet, so no winner can be declared.', 'reactwoo-geo-optimise' )
+			);
+		} elseif ( $valid_required ) {
 			$gates[] = self::gate(
 				'measurement_integrity',
 				true,

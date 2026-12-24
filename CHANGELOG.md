@@ -151,6 +151,13 @@ Staging upload only. Not tagged and not published to the ReactWoo update catalog
   - **restart:** events from a deleted test overlap, so validity can't be established and a new measurement epoch starts.
 
   Flagged periods are kept as raw data but left out of winner calculations and automatic promotion. Those tests are judged on valid-period exposures only. Reports show a plain-language notice, and the AI/Cloud snapshot gets an additive `measurement` field so recommendations ignore the same periods.
+- **Measurement contract `rwgo.measurement/v1` (additive).** Each snapshot experiment row carries `measurement`:
+  - `status`, `epoch` and `revision`;
+  - `valid_since` and `unreliable_periods`, as ISO 8601 UTC, half-open `[start, end)` intervals;
+  - valid-only exposure and conversion `aggregates` with provenance, so Decision Cloud never derives valid results from lifetime totals.
+
+  Unassessed or unreadable records fail closed: `eligible: false`, no aggregates, no winner. Schema and shared fixtures (valid, partial, restart, new epoch, missing, malformed) are in `docs/contracts/`; documented in `docs/MEASUREMENT-CONTRACT.md`.
+- **Epochs.** The delivery cookie records the measurement epoch. After a restart or new epoch, an older delivery no longer credits conversions until the visitor is delivered again.
 
 ## [0.5.14] - 2026-12-24
 

@@ -96,19 +96,40 @@ class RWGO_AI_Snapshot {
 	}
 
 	/**
-	 * @param string $key Experiment key.
-	 * @return array{status:string, valid_since:string, unreliable_periods:int}
+	 * Measurement block (rwgo.measurement/v1) with valid-only aggregates, so
+	 * Decision Cloud never derives valid results from lifetime totals. Fails
+	 * closed: unassessed or unreadable records carry eligible=false and no
+	 * aggregates. See docs/MEASUREMENT-CONTRACT.md.
+	 *
+	 * @param string               $key Experiment key.
+	 * @param array<string, mixed> $cfg Experiment config.
+	 * @return array<string, mixed>
 	 */
-	private static function measurement_row( $key ) {
+	private static function measurement_row( $key, array $cfg = array() ) {
+		$now = gmdate( 'Y-m-d H:i:s' );
 		if ( '' === $key || ! class_exists( 'RWGO_Measurement_Epochs', false ) ) {
-			return array( 'status' => 'valid', 'valid_since' => '', 'unreliable_periods' => 0 );
+			return array(
+				'schema'   => 'rwgo.measurement/v1',
+				'status'   => 'unknown',
+				'reason'   => 'measurement_unavailable',
+				'eligible' => false,
+			);
 		}
-		$m = RWGO_Measurement_Epochs::summary( $key );
-		return array(
-			'status'             => (string) $m['status'],
-			'valid_since'        => 'restart' === $m['status'] ? (string) $m['epoch_start'] : '',
-			'unreliable_periods' => count( $m['unreliable'] ),
-		);
+		$state      = RWGO_Measurement_Epochs::summary( $key );
+		$aggregates = null;
+		if ( empty( $state['fail_closed'] ) && class_exists( 'RWGO_Event_Store', false ) ) {
+			$exp        = RWGO_Event_Store::count_exposures_by_variant( $key, true );
+			$conv       = RWGO_Event_Store::count_total_conversions_by_variant( $key, $cfg, null, true );
+			$aggregates = array();
+			foreach ( array_unique( array_merge( array_keys( $exp ), array_keys( $conv ) ) ) as $v ) {
+				$aggregates[ (string) $v ] = array(
+					'exposures'   => (int) ( $exp[ $v ] ?? 0 ),
+					'conversions' => (int) ( $conv[ $v ] ?? 0 ),
+				);
+			}
+			ksort( $aggregates );
+		}
+		return RWGO_Measurement_Epochs::contract_row( $state, $aggregates, $now );
 	}
 
 	/**
@@ -133,7 +154,7 @@ class RWGO_AI_Snapshot {
 				'targeting_mode'  => isset( $cfg['targeting']['mode'] ) ? sanitize_key( (string) $cfg['targeting']['mode'] ) : '',
 				// D1 (additive): recommendations must ignore results from before
 				// valid_since, and from unreliable periods, for this test.
-				'measurement'     => self::measurement_row( $key ),
+				'measurement'     => self::measurement_row( $key, is_array( $cfg ) ? $cfg : array() ),
 			);
 			if ( count( $rows ) >= self::MAX_EXPERIMENT_ROWS ) {
 				break;

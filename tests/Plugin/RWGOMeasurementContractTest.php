@@ -1,0 +1,197 @@
+<?php
+/**
+ * rwgo.measurement/v1 contract: shared fixtures, fail-closed states, interval
+ * semantics, epochs and delivery-cookie invalidation. See
+ * docs/MEASUREMENT-CONTRACT.md and docs/contracts/.
+ *
+ * @package ReactWoo_Geo_Optimise
+ */
+
+require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-sitewide.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-assignment.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-delivery.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-measurement-epochs.php';
+
+/**
+ * @covers RWGO_Measurement_Epochs
+ * @covers RWGO_Delivery
+ */
+class RWGOMeasurementContractTest extends PHPUnit\Framework\TestCase {
+
+	private const COMPUTED_AT = '2026-12-25 08:00:00';
+
+	protected function setUp(): void {
+		$_COOKIE = array();
+		RWGO_Delivery::reset();
+		RWGO_Measurement_Epochs::reset_cache();
+		$GLOBALS['rwga_test_options'][ RWGO_Measurement_Epochs::ASSESSED_OPTION ] = array( 'assessed_at' => '2026-12-24 09:00:00' );
+	}
+
+	protected function tearDown(): void {
+		unset( $GLOBALS['rwga_test_options'][ RWGO_Measurement_Epochs::ASSESSED_OPTION ] );
+		RWGO_Measurement_Epochs::reset_cache();
+	}
+
+	/**
+	 * Put stored meta for a key into the per-request cache (no WP_Query here).
+	 *
+	 * @param string $key  Key.
+	 * @param mixed  $meta Meta.
+	 */
+	private function store( string $key, $meta ): void {
+		$p     = new ReflectionProperty( 'RWGO_Measurement_Epochs', 'meta_cache' );
+		$p->setAccessible( true );
+		$cache = (array) $p->getValue();
+		$cache[ $key ] = $meta;
+		$p->setValue( null, $cache );
+	}
+
+	/**
+	 * @return array<string, array{0:string}>
+	 */
+	public function fixtures(): array {
+		$out = array();
+		foreach ( glob( dirname( __DIR__, 2 ) . '/docs/contracts/measurement/*.json' ) as $f ) {
+			$out[ basename( $f, '.json' ) ] = array( $f );
+		}
+		return $out;
+	}
+
+	public function test_every_shared_fixture_is_reproduced_exactly(): void {
+		$files = $this->fixtures();
+		$this->assertSame( array( 'malformed', 'missing', 'new-epoch', 'partial', 'restart', 'valid' ), $this->sorted( array_keys( $files ) ) );
+		foreach ( $files as $name => $args ) {
+			$doc   = json_decode( (string) file_get_contents( $args[0] ), true );
+			$state = RWGO_Measurement_Epochs::state( (bool) $doc['input']['assessed'], $doc['input']['stored_meta'], false );
+			$agg   = $doc['measurement']['aggregates']['by_variant'] ?? array( 'control' => array( 'exposures' => 1200, 'conversions' => 84 ), 'var_b' => array( 'exposures' => 1188, 'conversions' => 97 ) );
+			$row   = RWGO_Measurement_Epochs::contract_row( $state, $agg, self::COMPUTED_AT );
+			$this->assertSame( $doc['measurement'], $row, "fixture {$name}" );
+		}
+	}
+
+	/**
+	 * @param list<string> $a List.
+	 * @return list<string>
+	 */
+	private function sorted( array $a ): array {
+		sort( $a );
+		return $a;
+	}
+
+	public function test_unassessed_and_malformed_fail_closed_without_aggregates(): void {
+		$agg = array( 'control' => array( 'exposures' => 5, 'conversions' => 1 ) );
+		foreach ( array(
+			'unassessed' => array( false, null ),
+			'unknown'    => array( true, 'not-an-array' ),
+		) as $status => $in ) {
+			$row = RWGO_Measurement_Epochs::contract_row( RWGO_Measurement_Epochs::state( $in[0], $in[1] ), $agg, self::COMPUTED_AT );
+			$this->assertSame( $status, $row['status'] );
+			$this->assertFalse( $row['eligible'] );
+			$this->assertNull( $row['aggregates'], 'consumers must not receive counts they could mistake for valid ones' );
+		}
+	}
+
+	public function test_malformed_variants_are_each_rejected(): void {
+		$bad = array(
+			array( 'status' => 'weird' ),
+			array( 'status' => 'valid', 'epoch' => 0 ),
+			array( 'status' => 'valid', 'epoch' => '1' ),
+			array( 'status' => 'partial', 'unreliable' => array() ),
+			array( 'status' => 'partial', 'unreliable' => array( array( 'start' => '2026-12-02 00:00:00', 'end' => '2026-12-01 00:00:00' ) ) ),
+			array( 'status' => 'restart', 'epoch' => 2 ),
+			array( 'status' => 'valid', 'unreliable' => 'x' ),
+		);
+		foreach ( $bad as $i => $meta ) {
+			$this->assertSame( 'unknown', RWGO_Measurement_Epochs::state( true, $meta )['status'], "case {$i}" );
+		}
+		$this->assertSame( 'valid', RWGO_Measurement_Epochs::state( true, null )['status'], 'no meta after assessment means no overlap was found' );
+	}
+
+	public function test_exclusion_is_half_open_and_honours_valid_since(): void {
+		$this->store(
+			'exp_a',
+			array(
+				'status'      => 'partial',
+				'epoch'       => 2,
+				'epoch_start' => '2026-12-10 00:00:00',
+				'valid_since' => '2026-12-10 00:00:00',
+				'unreliable'  => array( array( 'start' => '2026-12-12 00:00:00', 'end' => '2026-12-13 00:00:00' ) ),
+			)
+		);
+		$x = RWGO_Measurement_Epochs::exclusion_sql( 'exp_a' );
+		$this->assertSame( ' AND created_at_gmt >= %s AND NOT (created_at_gmt >= %s AND created_at_gmt < %s)', $x['sql'] );
+		$this->assertSame( array( '2026-12-10 00:00:00', '2026-12-12 00:00:00', '2026-12-13 00:00:00' ), $x['args'] );
+
+		// Mirror the SQL in PHP to pin boundary behaviour.
+		$counts = static function ( string $t ) use ( $x ): bool {
+			list( $since, $s, $e ) = $x['args'];
+			return $t >= $since && ! ( $t >= $s && $t < $e );
+		};
+		$this->assertFalse( $counts( '2026-12-09 23:59:59' ) );
+		$this->assertTrue( $counts( '2026-12-10 00:00:00' ), 'valid_since is inclusive' );
+		$this->assertFalse( $counts( '2026-12-12 00:00:00' ), 'period start is inclusive' );
+		$this->assertTrue( $counts( '2026-12-13 00:00:00' ), 'period end is exclusive' );
+	}
+
+	public function test_fail_closed_states_exclude_everything(): void {
+		$this->store( 'exp_bad', array( 'status' => 'nope' ) );
+		$this->assertSame( ' AND 1 = 0', RWGO_Measurement_Epochs::exclusion_sql( 'exp_bad' )['sql'] );
+		unset( $GLOBALS['rwga_test_options'][ RWGO_Measurement_Epochs::ASSESSED_OPTION ] );
+		RWGO_Measurement_Epochs::reset_cache();
+		$this->assertSame( ' AND 1 = 0', RWGO_Measurement_Epochs::exclusion_sql( 'exp_clean' )['sql'] );
+		$this->assertTrue( RWGO_Measurement_Epochs::has_unreliable( 'exp_clean' ) );
+	}
+
+	public function test_revision_changes_with_epoch_and_periods_but_not_with_counts(): void {
+		$a = RWGO_Measurement_Epochs::state( true, array( 'status' => 'valid', 'epoch' => 1 ) );
+		$b = RWGO_Measurement_Epochs::state( true, array( 'status' => 'valid', 'epoch' => 2, 'epoch_start' => '2026-12-20 00:00:00', 'valid_since' => '2026-12-20 00:00:00' ) );
+		$c = RWGO_Measurement_Epochs::state( true, array( 'status' => 'partial', 'epoch' => 1, 'unreliable' => array( array( 'start' => '2026-12-01 00:00:00', 'end' => '2026-12-02 00:00:00' ) ) ) );
+		$this->assertNotSame( $a['revision'], $b['revision'] );
+		$this->assertNotSame( $a['revision'], $c['revision'] );
+		$r1 = RWGO_Measurement_Epochs::contract_row( $a, array( 'control' => array( 'exposures' => 1, 'conversions' => 0 ) ), self::COMPUTED_AT );
+		$r2 = RWGO_Measurement_Epochs::contract_row( $a, array( 'control' => array( 'exposures' => 9, 'conversions' => 3 ) ), '2026-12-26 00:00:00' );
+		$this->assertSame( $r1['revision'], $r2['revision'] );
+		$this->assertSame( $r1['revision'], $r1['aggregates']['provenance']['revision'] );
+		$this->assertSame( 1, $r1['aggregates']['provenance']['epoch'] );
+	}
+
+	public function test_stale_delivery_cookie_stops_attributing_after_epoch_change(): void {
+		$cfg = array(
+			'experiment_key' => 'exp_home',
+			'status'         => 'active',
+			'source_page_id' => 10,
+			'variants'       => array(
+				array( 'variant_id' => 'control', 'page_id' => 10 ),
+				array( 'variant_id' => 'var_b', 'page_id' => 11 ),
+			),
+		);
+		$this->store( 'exp_home', array( 'status' => 'valid', 'epoch' => 1 ) );
+		$_COOKIE[ RWGO_Assignment::COOKIE ] = wp_json_encode( array( 'exp_home' => 'var_b' ) );
+		$this->assertTrue( RWGO_Delivery::resolve( $cfg, 11 )['delivered'] );
+		$signed = $_COOKIE[ RWGO_Delivery::COOKIE ];
+
+		// Epoch moves on (restart or allocation change); the old cookie arrives.
+		RWGO_Delivery::reset();
+		RWGO_Measurement_Epochs::reset_cache();
+		$this->store( 'exp_home', array( 'status' => 'valid', 'epoch' => 2, 'epoch_start' => '2026-12-25 00:00:00', 'valid_since' => '2026-12-25 00:00:00' ) );
+		$_COOKIE = array(
+			RWGO_Delivery::COOKIE   => $signed,
+			RWGO_Assignment::COOKIE => wp_json_encode( array( 'exp_home' => 'var_b' ) ),
+		);
+		$this->assertSame( '', RWGO_Delivery::delivered_arm( 'exp_home' ), 'a delivery from epoch 1 must not credit epoch 2' );
+
+		// Re-delivery in the new epoch restores attribution.
+		$this->assertTrue( RWGO_Delivery::resolve( $cfg, 11 )['delivered'] );
+		$this->assertSame( 'var_b', RWGO_Delivery::delivered_arm( 'exp_home' ) );
+		$this->assertNotSame( $signed, $_COOKIE[ RWGO_Delivery::COOKIE ] );
+	}
+
+	public function test_legacy_cookie_without_epoch_is_not_trusted(): void {
+		// Old 0.5.15 pre-release format: plain arm strings.
+		$payload = rtrim( strtr( base64_encode( (string) wp_json_encode( array( 'exp_home' => 'var_b' ) ) ), '+/', '-_' ), '=' );
+		$m       = new ReflectionMethod( 'RWGO_Delivery', 'sign' );
+		$m->setAccessible( true );
+		$_COOKIE = array( RWGO_Delivery::COOKIE => $payload . '.' . $m->invoke( null, $payload ) );
+		$this->assertSame( '', RWGO_Delivery::delivered_arm( 'exp_home' ) );
+	}
+}

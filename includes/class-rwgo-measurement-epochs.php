@@ -35,7 +35,7 @@ final class RWGO_Measurement_Epochs {
 	const META            = '_rwgo_measurement_integrity';
 	const ASSESSED_OPTION = 'rwgo_d1_assessment';
 	const SCHEMA          = 1;
-	const PAD_SECONDS     = DAY_IN_SECONDS;
+	const PAD_SECONDS     = 86400; // One day.
 
 	/**
 	 * Per-request cache of periods by experiment key.
@@ -43,6 +43,13 @@ final class RWGO_Measurement_Epochs {
 	 * @var array<string, list<array{start:string, end:string}>>
 	 */
 	private static $cache = array();
+
+	/**
+	 * Per-request cache of stored meta by experiment key (null = none).
+	 *
+	 * @var array<string, mixed>
+	 */
+	private static $meta_cache = array();
 
 	/**
 	 * @return void
@@ -57,8 +64,7 @@ final class RWGO_Measurement_Epochs {
 	 * @return void
 	 */
 	public static function maybe_assess() {
-		$done = get_option( self::ASSESSED_OPTION, array() );
-		if ( is_array( $done ) && ! empty( $done['assessed_at'] ) ) {
+		if ( self::is_assessed() ) {
 			return;
 		}
 		self::assess_all( gmdate( 'Y-m-d H:i:s' ) );
@@ -119,7 +125,8 @@ final class RWGO_Measurement_Epochs {
 			'counts'      => $counts,
 		);
 		update_option( self::ASSESSED_OPTION, $summary, false );
-		self::$cache = array();
+		self::$cache      = array();
+		self::$meta_cache = array();
 		return $summary;
 	}
 
@@ -139,6 +146,7 @@ final class RWGO_Measurement_Epochs {
 					'schema'      => self::SCHEMA,
 					'status'      => 'restart',
 					'reason'      => 'history_unverifiable',
+					'epoch'       => 2,
 					'epoch_start' => (string) $patch_at,
 					'unreliable'  => array( array( 'start' => '1970-01-01 00:00:00', 'end' => (string) $patch_at ) ),
 				);
@@ -158,6 +166,7 @@ final class RWGO_Measurement_Epochs {
 				'schema'      => self::SCHEMA,
 				'status'      => 'valid',
 				'reason'      => '',
+				'epoch'       => 1,
 				'epoch_start' => '',
 				'unreliable'  => array(),
 			);
@@ -166,7 +175,8 @@ final class RWGO_Measurement_Epochs {
 			'schema'      => self::SCHEMA,
 			'status'      => 'partial',
 			'reason'      => 'sitewide_overlap',
-			'epoch_start' => (string) $patch_at,
+			'epoch'       => 1,
+			'epoch_start' => '',
 			'unreliable'  => self::merge( $hits ),
 		);
 	}
@@ -182,45 +192,272 @@ final class RWGO_Measurement_Epochs {
 		if ( '' === $key ) {
 			return array();
 		}
-		if ( isset( self::$cache[ $key ] ) ) {
-			return self::$cache[ $key ];
+		if ( ! isset( self::$cache[ $key ] ) ) {
+			self::$cache[ $key ] = self::summary( $key )['unreliable'];
 		}
-		$out  = array();
-		$meta = self::meta_for_key( $key );
-		if ( is_array( $meta ) && ! empty( $meta['unreliable'] ) && is_array( $meta['unreliable'] ) ) {
-			foreach ( $meta['unreliable'] as $p ) {
-				if ( is_array( $p ) && self::is_datetime( $p['start'] ?? '' ) && self::is_datetime( $p['end'] ?? '' ) ) {
-					$out[] = array( 'start' => (string) $p['start'], 'end' => (string) $p['end'] );
-				}
+		return self::$cache[ $key ];
+	}
+
+	/**
+	 * SQL exclusion for counts that must use valid data only. Fails closed:
+	 * an unassessed or unreadable record excludes everything.
+	 *
+	 * @param string $experiment_key Key.
+	 * @return array{sql:string, args:list<string>}
+	 */
+	public static function exclusion_sql( $experiment_key ) {
+		$state = self::summary( $experiment_key );
+		if ( ! empty( $state['fail_closed'] ) ) {
+			return array( 'sql' => ' AND 1 = 0', 'args' => array() );
+		}
+		$sql  = '';
+		$args = array();
+		if ( '' !== $state['valid_since'] ) {
+			$sql   .= ' AND created_at_gmt >= %s';
+			$args[] = (string) $state['valid_since'];
+		}
+		foreach ( $state['unreliable'] as $p ) {
+			$sql   .= ' AND NOT (created_at_gmt >= %s AND created_at_gmt < %s)';
+			$args[] = (string) $p['start'];
+			$args[] = (string) $p['end'];
+		}
+		return array( 'sql' => $sql, 'args' => $args );
+	}
+
+	/**
+	 * Integrity state for one experiment (reports, winners, snapshot).
+	 *
+	 * Status:
+	 * - valid / partial / restart: assessed (see class doc);
+	 * - unassessed: the one-off assessment has not run on this site yet;
+	 * - unknown: stored metadata is malformed.
+	 * The last two fail closed: no winner, no recommendation.
+	 *
+	 * Time semantics: GMT 'Y-m-d H:i:s'. Data counts when it is at or after
+	 * valid_since (if set) and outside every unreliable period, each a
+	 * half-open interval [start, end).
+	 *
+	 * @param string $experiment_key Key.
+	 * @return array{status:string, reason:string, epoch:int, valid_since:string, epoch_start:string, unreliable:list<array{start:string,end:string}>, revision:string, notice:string, fail_closed:bool}
+	 */
+	public static function summary( $experiment_key ) {
+		$key = sanitize_key( (string) $experiment_key );
+		return self::state( self::is_assessed(), self::meta_for_key( $key ), true );
+	}
+
+	/**
+	 * Pure state builder (unit-tested, used for the shared fixtures).
+	 *
+	 * @param bool       $assessed Whether the site assessment ran.
+	 * @param mixed      $meta     Stored post meta (array), null when none.
+	 * @param bool       $notices  Include translated notices.
+	 * @return array<string, mixed>
+	 */
+	public static function state( $assessed, $meta, $notices = false ) {
+		$out = array(
+			'status'      => 'valid',
+			'reason'      => '',
+			'epoch'       => 1,
+			'valid_since' => '',
+			'epoch_start' => '',
+			'unreliable'  => array(),
+			'revision'    => '',
+			'notice'      => '',
+			'fail_closed' => false,
+		);
+		if ( ! $assessed ) {
+			$out['status']      = 'unassessed';
+			$out['reason']      = 'assessment_pending';
+			$out['fail_closed'] = true;
+		} elseif ( null !== $meta && '' !== $meta ) {
+			$parsed = self::parse_meta( $meta );
+			if ( null === $parsed ) {
+				$out['status']      = 'unknown';
+				$out['reason']      = 'malformed_metadata';
+				$out['fail_closed'] = true;
+			} else {
+				$out = array_merge( $out, $parsed );
 			}
 		}
-		self::$cache[ $key ] = $out;
+		$out['revision'] = substr(
+			hash(
+				'sha256',
+				(string) wp_json_encode(
+					array(
+						'schema'      => self::SCHEMA,
+						'status'      => $out['status'],
+						'epoch'       => $out['epoch'],
+						'valid_since' => $out['valid_since'],
+						'unreliable'  => $out['unreliable'],
+					)
+				)
+			),
+			0,
+			16
+		);
+		if ( $notices ) {
+			$out['notice'] = self::notice_for( $out );
+		}
 		return $out;
 	}
 
 	/**
-	 * Integrity summary for reports and the AI/Cloud snapshot.
+	 * Validate stored metadata. Null when malformed.
+	 *
+	 * @param mixed $meta Meta.
+	 * @return array<string, mixed>|null
+	 */
+	private static function parse_meta( $meta ) {
+		if ( ! is_array( $meta ) || ! isset( $meta['status'] ) || ! in_array( $meta['status'], array( 'valid', 'partial', 'restart' ), true ) ) {
+			return null;
+		}
+		$epoch = isset( $meta['epoch'] ) ? $meta['epoch'] : 1;
+		if ( ! is_int( $epoch ) || $epoch < 1 ) {
+			return null;
+		}
+		$periods = array();
+		if ( isset( $meta['unreliable'] ) ) {
+			if ( ! is_array( $meta['unreliable'] ) ) {
+				return null;
+			}
+			foreach ( $meta['unreliable'] as $p ) {
+				if ( ! is_array( $p ) || ! self::is_datetime( $p['start'] ?? null ) || ! self::is_datetime( $p['end'] ?? null ) || $p['start'] >= $p['end'] ) {
+					return null;
+				}
+				$periods[] = array( 'start' => (string) $p['start'], 'end' => (string) $p['end'] );
+			}
+		}
+		$epoch_start = isset( $meta['epoch_start'] ) ? (string) $meta['epoch_start'] : '';
+		if ( '' !== $epoch_start && ! self::is_datetime( $epoch_start ) ) {
+			return null;
+		}
+		if ( 'partial' === $meta['status'] && array() === $periods ) {
+			return null;
+		}
+		if ( 'restart' === $meta['status'] && '' === $epoch_start ) {
+			return null;
+		}
+		$valid_since = isset( $meta['valid_since'] ) && self::is_datetime( $meta['valid_since'] ) ? (string) $meta['valid_since'] : ( 'restart' === $meta['status'] ? $epoch_start : '' );
+		return array(
+			'status'      => (string) $meta['status'],
+			'reason'      => isset( $meta['reason'] ) ? sanitize_key( (string) $meta['reason'] ) : '',
+			'epoch'       => $epoch,
+			'valid_since' => $valid_since,
+			'epoch_start' => $epoch_start,
+			'unreliable'  => $periods,
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $state State.
+	 * @return string
+	 */
+	private static function notice_for( array $state ) {
+		switch ( $state['status'] ) {
+			case 'partial':
+				return __( 'Some earlier results for this test were measured while a site-wide test was running, which could switch this test off without the report knowing. Those periods are kept but left out of the winner calculation.', 'reactwoo-geo-optimise' );
+			case 'restart':
+				/* translators: %s: date measurement restarted (UTC). */
+				return sprintf( __( 'Results before %s could not be confirmed as reliable, so measurement restarted then. Earlier data is kept but not used to pick a winner.', 'reactwoo-geo-optimise' ), substr( (string) $state['valid_since'], 0, 10 ) );
+			case 'unassessed':
+				return __( 'Measurement checks for this test have not run yet. No winner is shown until they have.', 'reactwoo-geo-optimise' );
+			case 'unknown':
+				return __( 'This test\'s measurement record could not be read, so no winner is shown. Contact support if this persists.', 'reactwoo-geo-optimise' );
+		}
+		if ( (int) $state['epoch'] > 1 && '' !== $state['valid_since'] ) {
+			/* translators: %s: date (UTC). */
+			return sprintf( __( 'Results are counted from %s, when this test\'s measurement last restarted.', 'reactwoo-geo-optimise' ), substr( (string) $state['valid_since'], 0, 10 ) );
+		}
+		return '';
+	}
+
+	/**
+	 * Current measurement epoch (1 when never restarted).
 	 *
 	 * @param string $experiment_key Key.
-	 * @return array{status:string, reason:string, epoch_start:string, unreliable:list<array{start:string,end:string}>, notice:string}
+	 * @return int
 	 */
-	public static function summary( $experiment_key ) {
-		$meta   = self::meta_for_key( sanitize_key( (string) $experiment_key ) );
-		$status = is_array( $meta ) && isset( $meta['status'] ) ? (string) $meta['status'] : 'valid';
-		$out    = array(
-			'status'      => $status,
-			'reason'      => is_array( $meta ) && isset( $meta['reason'] ) ? (string) $meta['reason'] : '',
-			'epoch_start' => is_array( $meta ) && isset( $meta['epoch_start'] ) ? (string) $meta['epoch_start'] : '',
-			'unreliable'  => self::unreliable_periods( $experiment_key ),
-			'notice'      => '',
+	public static function current_epoch( $experiment_key ) {
+		return (int) self::summary( $experiment_key )['epoch'];
+	}
+
+	/**
+	 * Start a new measurement epoch for one experiment (for example when its
+	 * allocation changes). Earlier data is kept; it stops counting.
+	 *
+	 * @param int    $experiment_post_id Experiment post.
+	 * @param string $reason             Reason code.
+	 * @param string $now                GMT datetime.
+	 * @return array<string, mixed> New stored meta.
+	 */
+	public static function start_new_epoch( $experiment_post_id, $reason, $now ) {
+		$meta   = get_post_meta( (int) $experiment_post_id, self::META, true );
+		$parsed = self::parse_meta( is_array( $meta ) ? $meta : array( 'status' => 'valid', 'epoch' => 1 ) );
+		$base   = null === $parsed ? array( 'status' => 'valid', 'epoch' => 1, 'unreliable' => array() ) : $parsed;
+		$new    = array(
+			'schema'      => self::SCHEMA,
+			'status'      => 'partial' === $base['status'] ? 'partial' : ( 'restart' === $base['status'] ? 'restart' : 'valid' ),
+			'reason'      => sanitize_key( (string) $reason ),
+			'epoch'       => (int) $base['epoch'] + 1,
+			'epoch_start' => (string) $now,
+			'valid_since' => (string) $now,
+			'unreliable'  => $base['unreliable'],
 		);
-		if ( 'partial' === $status ) {
-			$out['notice'] = __( 'Some earlier results for this test were measured while a site-wide test was running, which could switch this test off without the report knowing. Those periods are kept but left out of the winner calculation.', 'reactwoo-geo-optimise' );
-		} elseif ( 'restart' === $status ) {
-			/* translators: %s: date measurement restarted (UTC). */
-			$out['notice'] = sprintf( __( 'Results before %s could not be confirmed as reliable, so measurement restarted then. Earlier data is kept but not used to pick a winner.', 'reactwoo-geo-optimise' ), substr( $out['epoch_start'], 0, 10 ) );
+		update_post_meta( (int) $experiment_post_id, self::META, $new );
+		self::$cache      = array();
+		self::$meta_cache = array();
+		return $new;
+	}
+
+	/**
+	 * Measurement block for the AI/Cloud snapshot (schema rwgo.measurement/v1).
+	 * Times are ISO 8601 UTC; intervals are half-open [start, end).
+	 *
+	 * @param array<string, mixed>                                    $state      From state()/summary().
+	 * @param array<string, array{exposures:int, conversions:int}>|null $aggregates Valid-only counts per variant, null to omit.
+	 * @param string                                                  $computed_at GMT datetime.
+	 * @return array<string, mixed>
+	 */
+	public static function contract_row( array $state, $aggregates, $computed_at ) {
+		$iso = static function ( $dt ) {
+			return '' === (string) $dt ? null : str_replace( ' ', 'T', (string) $dt ) . 'Z';
+		};
+		$periods = array();
+		foreach ( $state['unreliable'] as $p ) {
+			$periods[] = array( 'start' => $iso( $p['start'] ), 'end' => $iso( $p['end'] ) );
 		}
-		return $out;
+		$eligible = empty( $state['fail_closed'] ) && is_array( $aggregates );
+		return array(
+			'schema'             => 'rwgo.measurement/v1',
+			'status'             => (string) $state['status'],
+			'reason'             => (string) $state['reason'],
+			'epoch'              => (int) $state['epoch'],
+			'revision'           => (string) $state['revision'],
+			'valid_since'        => $iso( $state['valid_since'] ),
+			'unreliable_periods' => $periods,
+			'interval_semantics' => 'utc_half_open',
+			'eligible'           => $eligible,
+			'aggregates'         => $eligible
+				? array(
+					'by_variant' => $aggregates,
+					'provenance' => array(
+						'source'      => 'rwgo_event_store',
+						'filter'      => 'valid_periods_only',
+						'epoch'       => (int) $state['epoch'],
+						'revision'    => (string) $state['revision'],
+						'computed_at' => $iso( $computed_at ),
+					),
+				)
+				: null,
+		);
+	}
+
+	/**
+	 * @return bool
+	 */
+	public static function is_assessed() {
+		$done = get_option( self::ASSESSED_OPTION, array() );
+		return is_array( $done ) && ! empty( $done['assessed_at'] );
 	}
 
 	/**
@@ -228,7 +465,8 @@ final class RWGO_Measurement_Epochs {
 	 * @return bool
 	 */
 	public static function has_unreliable( $experiment_key ) {
-		return array() !== self::unreliable_periods( $experiment_key );
+		$state = self::summary( $experiment_key );
+		return ! empty( $state['fail_closed'] ) || array() !== $state['unreliable'] || '' !== $state['valid_since'];
 	}
 
 	/**
@@ -237,7 +475,8 @@ final class RWGO_Measurement_Epochs {
 	 * @return void
 	 */
 	public static function reset_cache() {
-		self::$cache = array();
+		self::$cache      = array();
+		self::$meta_cache = array();
 	}
 
 	// ----- Internals ---------------------------------------------------
@@ -247,15 +486,20 @@ final class RWGO_Measurement_Epochs {
 	 * @return array<string, mixed>|null
 	 */
 	private static function meta_for_key( $key ) {
-		if ( '' === $key || ! class_exists( 'RWGO_Experiment_Repository', false ) ) {
-			return null;
+		if ( array_key_exists( $key, self::$meta_cache ) ) {
+			return self::$meta_cache[ $key ];
 		}
-		$post = RWGO_Experiment_Repository::find_by_experiment_key( $key );
-		if ( ! $post instanceof \WP_Post ) {
-			return null;
+		$meta = null;
+		if ( '' !== $key && class_exists( 'RWGO_Experiment_Repository', false ) ) {
+			$post = RWGO_Experiment_Repository::find_by_experiment_key( $key );
+			if ( $post instanceof \WP_Post ) {
+				$raw = get_post_meta( $post->ID, self::META, true );
+				// Anything stored but not readable fails closed in state().
+				$meta = ( '' === $raw || false === $raw ) ? null : $raw;
+			}
 		}
-		$meta = get_post_meta( $post->ID, self::META, true );
-		return is_array( $meta ) ? $meta : null;
+		self::$meta_cache[ $key ] = $meta;
+		return $meta;
 	}
 
 	/**

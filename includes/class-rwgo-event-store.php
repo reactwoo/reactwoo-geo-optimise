@@ -201,16 +201,12 @@ class RWGO_Event_Store {
 	 * @return array{sql:string, args:list<string>}
 	 */
 	public static function excluded_periods_sql( $experiment_key ) {
-		$sql  = '';
-		$args = array();
-		$periods = class_exists( 'RWGO_Measurement_Epochs', false ) ? RWGO_Measurement_Epochs::unreliable_periods( (string) $experiment_key ) : array();
-		foreach ( $periods as $p ) {
-			$sql   .= ' AND NOT (created_at_gmt >= %s AND created_at_gmt < %s)';
-			$args[] = (string) $p['start'];
-			$args[] = (string) $p['end'];
+		if ( ! class_exists( 'RWGO_Measurement_Epochs', false ) ) {
+			return array( 'sql' => '', 'args' => array() );
 		}
-		return array( 'sql' => $sql, 'args' => $args );
+		return RWGO_Measurement_Epochs::exclusion_sql( (string) $experiment_key );
 	}
+
 
 	/**
 	 * @param string $event_instance_id Event instance id.

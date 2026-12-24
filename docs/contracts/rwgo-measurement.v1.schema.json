@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://reactwoo.com/schemas/geo-optimise/rwgo-measurement/v1",
+  "title": "rwgo.measurement/v1",
+  "description": "Measurement integrity block on each experiment row of the Geo Optimise AI/Cloud snapshot (0.5.15+). Consumers use only `aggregates` when `eligible` is true; they never derive valid results from lifetime totals. Times are ISO 8601 UTC; every interval is half-open [start, end). An event counts when its time is >= valid_since (if not null) and outside every unreliable period.",
+  "type": "object",
+  "required": ["schema", "status", "eligible"],
+  "properties": {
+    "schema": { "const": "rwgo.measurement/v1" },
+    "status": { "enum": ["valid", "partial", "restart", "unassessed", "unknown"], "description": "unassessed and unknown fail closed: eligible is false and there are no aggregates." },
+    "reason": { "type": "string" },
+    "epoch": { "type": "integer", "minimum": 1, "description": "Increments when measurement restarts (restart, allocation change). Data from earlier epochs never counts." },
+    "revision": { "type": "string", "pattern": "^[a-f0-9]{16}$", "description": "Changes whenever status, epoch, valid_since or unreliable_periods change. Invalidate cached recommendations when it changes." },
+    "valid_since": { "type": ["string", "null"], "format": "date-time" },
+    "unreliable_periods": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["start", "end"],
+        "properties": {
+          "start": { "type": "string", "format": "date-time" },
+          "end": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "interval_semantics": { "const": "utc_half_open" },
+    "eligible": { "type": "boolean" },
+    "aggregates": {
+      "type": ["object", "null"],
+      "required": ["by_variant", "provenance"],
+      "properties": {
+        "by_variant": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["exposures", "conversions"],
+            "properties": {
+              "exposures": { "type": "integer", "minimum": 0 },
+              "conversions": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "required": ["source", "filter", "epoch", "revision", "computed_at"],
+          "properties": {
+            "source": { "const": "rwgo_event_store" },
+            "filter": { "const": "valid_periods_only" },
+            "epoch": { "type": "integer", "minimum": 1 },
+            "revision": { "type": "string" },
+            "computed_at": { "type": "string", "format": "date-time" }
+          }
+        }
+      }
+    }
+  }
+}

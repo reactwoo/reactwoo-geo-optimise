@@ -1,0 +1,44 @@
+{
+    "case": "valid",
+    "input": {
+        "assessed": true,
+        "stored_meta": {
+            "schema": 1,
+            "status": "valid",
+            "reason": "",
+            "epoch": 1,
+            "epoch_start": "",
+            "unreliable": []
+        }
+    },
+    "measurement": {
+        "schema": "rwgo.measurement/v1",
+        "status": "valid",
+        "reason": "",
+        "epoch": 1,
+        "revision": "b17db7492381c509",
+        "valid_since": null,
+        "unreliable_periods": [],
+        "interval_semantics": "utc_half_open",
+        "eligible": true,
+        "aggregates": {
+            "by_variant": {
+                "control": {
+                    "exposures": 1200,
+                    "conversions": 84
+                },
+                "var_b": {
+                    "exposures": 1188,
+                    "conversions": 97
+                }
+            },
+            "provenance": {
+                "source": "rwgo_event_store",
+                "filter": "valid_periods_only",
+                "epoch": 1,
+                "revision": "b17db7492381c509",
+                "computed_at": "2026-12-25T08:00:00Z"
+            }
+        }
+    }
+}
