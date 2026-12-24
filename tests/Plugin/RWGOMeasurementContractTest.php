@@ -11,6 +11,7 @@ require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-sitewide.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-assignment.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-delivery.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-measurement-epochs.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-exposure.php';
 
 /**
  * @covers RWGO_Measurement_Epochs
@@ -22,13 +23,14 @@ class RWGOMeasurementContractTest extends PHPUnit\Framework\TestCase {
 
 	protected function setUp(): void {
 		$_COOKIE = array();
+		unset( $GLOBALS['rwga_test_options'][ RWGO_Sitewide::OPTION ] );
 		RWGO_Delivery::reset();
 		RWGO_Measurement_Epochs::reset_cache();
 		$GLOBALS['rwga_test_options'][ RWGO_Measurement_Epochs::ASSESSED_OPTION ] = array( 'assessed_at' => '2026-12-24 09:00:00' );
 	}
 
 	protected function tearDown(): void {
-		unset( $GLOBALS['rwga_test_options'][ RWGO_Measurement_Epochs::ASSESSED_OPTION ] );
+		unset( $GLOBALS['rwga_test_options'][ RWGO_Measurement_Epochs::ASSESSED_OPTION ], $GLOBALS['rwga_test_options'][ RWGO_Sitewide::OPTION ] );
 		RWGO_Measurement_Epochs::reset_cache();
 	}
 
@@ -193,5 +195,94 @@ class RWGOMeasurementContractTest extends PHPUnit\Framework\TestCase {
 		$m->setAccessible( true );
 		$_COOKIE = array( RWGO_Delivery::COOKIE => $payload . '.' . $m->invoke( null, $payload ) );
 		$this->assertSame( '', RWGO_Delivery::delivered_arm( 'exp_home' ) );
+	}
+
+	/** @var array<string, mixed> */
+	private $page_cfg = array(
+		'experiment_key' => 'exp_home',
+		'status'         => 'active',
+		'source_page_id' => 10,
+		'variants'       => array(
+			array( 'variant_id' => 'control', 'page_id' => 10 ),
+			array( 'variant_id' => 'var_b', 'page_id' => 11 ),
+		),
+	);
+
+	private function sitewide_handles( int $page_id ): void {
+		$GLOBALS['rwga_test_options'][ RWGO_Sitewide::OPTION ] = array(
+			'test_type'      => 'sitewide',
+			'status'         => 'active',
+			'experiment_key' => 'sw1',
+			'page_map'       => array( array( 'source_page_id' => $page_id, 'variant_page_id' => 900 + $page_id ) ),
+		);
+	}
+
+	public function test_p21_1_earlier_delivery_is_not_credited_while_suppressed(): void {
+		$this->store( 'exp_home', array( 'status' => 'valid', 'epoch' => 1 ) );
+		$_COOKIE[ RWGO_Assignment::COOKIE ] = wp_json_encode( array( 'exp_home' => 'var_b' ) );
+		$this->assertTrue( RWGO_Delivery::resolve( $this->page_cfg, 11 )['delivered'] );
+		$this->assertFalse( RWGO_Delivery::currently_suppressed( $this->page_cfg, 'var_b' ) );
+
+		// Returning visitor, cookie intact, but a site-wide test now owns page 11.
+		$this->sitewide_handles( 11 );
+		$this->assertSame( 'var_b', RWGO_Delivery::delivered_arm( 'exp_home' ), 'the cookie alone still names the arm' );
+		$this->assertTrue( RWGO_Delivery::currently_suppressed( $this->page_cfg, 'var_b' ) );
+		$this->assertFalse( RWGO_WooCommerce_Goals_Probe::attributable( $this->page_cfg, 'var_b' ), 'server-side conversions follow the same rule' );
+
+		// Control's page is not taken over, so control is not suppressed.
+		$this->assertFalse( RWGO_Delivery::currently_suppressed( $this->page_cfg, 'control' ) );
+	}
+
+	public function test_woocommerce_conversions_need_a_delivery_not_an_assignment(): void {
+		$this->store( 'exp_home', array( 'status' => 'valid', 'epoch' => 1 ) );
+		$_COOKIE[ RWGO_Assignment::COOKIE ] = wp_json_encode( array( 'exp_home' => 'var_b' ) );
+		$this->assertFalse( RWGO_WooCommerce_Goals_Probe::attributable( $this->page_cfg, 'var_b' ), 'assigned but never shown' );
+		RWGO_Delivery::resolve( $this->page_cfg, 11 );
+		$this->assertTrue( RWGO_WooCommerce_Goals_Probe::attributable( $this->page_cfg, 'var_b' ) );
+		$this->assertFalse( RWGO_WooCommerce_Goals_Probe::attributable( $this->page_cfg, 'control' ) );
+	}
+
+	public function test_o1_visitors_with_the_same_assignment_get_distinct_exposure_ids(): void {
+		$same = wp_json_encode( array( 'exp_home' => 'var_b' ) );
+		$ids  = array();
+		for ( $i = 0; $i < 40; $i++ ) {
+			$_COOKIE = array(
+				RWGO_Assignment::COOKIE        => $same,
+				RWGO_Exposure::VISITOR_COOKIE => bin2hex( random_bytes( 16 ) ),
+			);
+			$ids[] = RWGO_Exposure::instance_id( 'exp_home', 'var_b', RWGO_Exposure::session_hash() );
+		}
+		$this->assertCount( 40, array_unique( $ids ), '40 browsers sharing one assignment map are 40 exposures' );
+
+		// The same browser keeps its id across requests.
+		$first = RWGO_Exposure::session_hash();
+		$this->assertSame( $first, RWGO_Exposure::session_hash() );
+
+		// The assignment map is never the identity: without a visitor id the
+		// hash does not equal a hash of the shared map.
+		$_COOKIE = array( RWGO_Assignment::COOKIE => $same );
+		$this->assertNotSame( substr( hash( 'sha256', (string) $same ), 0, 32 ), RWGO_Exposure::session_hash() );
+
+		// A malformed visitor cookie is ignored, not trusted as an id.
+		$_COOKIE = array( RWGO_Exposure::VISITOR_COOKIE => 'x' );
+		$this->assertStringNotContainsString( 'vid:', RWGO_Exposure::visitor_id() );
+	}
+
+}
+
+/**
+ * Exposes RWGO_WooCommerce_Goals::attributable() without loading WooCommerce.
+ */
+final class RWGO_WooCommerce_Goals_Probe {
+	/**
+	 * @param array<string, mixed> $cfg Config.
+	 * @param string               $arm Arm.
+	 * @return bool
+	 */
+	public static function attributable( array $cfg, $arm ) {
+		if ( ! class_exists( 'RWGO_WooCommerce_Goals', false ) ) {
+			require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-woocommerce-goals.php';
+		}
+		return RWGO_WooCommerce_Goals::attributable( $cfg, $arm );
 	}
 }

@@ -285,6 +285,19 @@ class RWGO_REST_Tracking {
 			);
 		}
 
+		// P21-1: an earlier delivery does not count while a site-wide test is
+		// switching this page test off right now.
+		if ( class_exists( 'RWGO_Delivery', false ) && RWGO_Delivery::currently_suppressed( $cfg, $variant_id ) ) {
+			self::debug_reject( 'rwgo_suppressed', $experiment_key . '|' . $variant_id );
+			return new \WP_REST_Response(
+				array(
+					'recorded' => false,
+					'reason'   => 'suppressed',
+				),
+				200
+			);
+		}
+
 		if ( ! self::config_has_goal_handler( $cfg, $goal_id, $handler_id ) ) {
 			$canonical = class_exists( 'RWGO_Goal_Registry', false )
 				? RWGO_Goal_Registry::canonical_stored_pair_for_runtime_pair( $cfg, $goal_id, $handler_id )

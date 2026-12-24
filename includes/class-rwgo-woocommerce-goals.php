@@ -312,6 +312,22 @@ class RWGO_WooCommerce_Goals {
 	}
 
 	/**
+	 * Same attribution rules as the REST goal endpoint.
+	 *
+	 * @param array<string, mixed> $cfg        Config.
+	 * @param string               $variant_id Variant.
+	 * @return bool
+	 */
+	public static function attributable( array $cfg, $variant_id ) {
+		if ( ! class_exists( 'RWGO_Delivery', false ) ) {
+			return true;
+		}
+		$key = sanitize_key( (string) ( $cfg['experiment_key'] ?? '' ) );
+		$arm = sanitize_key( (string) $variant_id );
+		return '' !== $key && RWGO_Delivery::delivered_arm( $key ) === $arm && ! RWGO_Delivery::currently_suppressed( $cfg, $arm );
+	}
+
+	/**
 	 * @param int                  $experiment_post_id Experiment CPT ID.
 	 * @param array<string, mixed> $cfg                Config.
 	 * @param array<string, mixed> $goal               Goal row.
@@ -324,6 +340,11 @@ class RWGO_WooCommerce_Goals {
 	 */
 	private static function emit( $experiment_post_id, array $cfg, array $goal, array $handler, $variant_id, $page_context_id, $page_variant_post_id, array $extra = array() ) {
 		if ( ! class_exists( 'RWGO_Event_Payload', false ) ) {
+			return;
+		}
+		// D1 / P21-1: credit only the arm this browser was shown, and never
+		// while a site-wide test is switching this page test off.
+		if ( ! self::attributable( $cfg, (string) $variant_id ) ) {
 			return;
 		}
 		$label = '';

@@ -112,7 +112,7 @@ final class RWGO_Delivery {
 		if ( isset( self::$results[ $key ] ) ) {
 			return self::$results[ $key ];
 		}
-		if ( class_exists( 'RWGO_Experiment_Service', false ) ) {
+		if ( class_exists( 'RWGO_Experiment_Repository', false ) && method_exists( 'RWGO_Experiment_Repository', 'normalize_page_bindings' ) ) {
 			$cfg = RWGO_Experiment_Repository::normalize_page_bindings( $cfg, (int) $experiment_post_id, false );
 		}
 		$result               = self::decide( $cfg, (int) $page_id, (int) $experiment_post_id );
@@ -179,7 +179,7 @@ final class RWGO_Delivery {
 	 * @return array{delivered:bool, arm:string, reason:string}
 	 */
 	public static function verify_reported( array $cfg, $page_id, $arm, $experiment_post_id = 0 ) {
-		if ( class_exists( 'RWGO_Experiment_Service', false ) ) {
+		if ( class_exists( 'RWGO_Experiment_Repository', false ) && method_exists( 'RWGO_Experiment_Repository', 'normalize_page_bindings' ) ) {
 			$cfg = RWGO_Experiment_Repository::normalize_page_bindings( $cfg, (int) $experiment_post_id, false );
 		}
 		if ( class_exists( 'RWGO_Sitewide', false ) && RWGO_Sitewide::is_sitewide_config( $cfg ) ) {
@@ -219,6 +219,38 @@ final class RWGO_Delivery {
 			return '';
 		}
 		return $map[ $key ]['a'];
+	}
+
+	/**
+	 * Whether this page test is switched off right now for the given arm,
+	 * because a site-wide test would handle that arm's page (P21-1). A
+	 * conversion sent while suppressed is never credited, even when an earlier
+	 * delivery cookie names the arm.
+	 *
+	 * @param array<string, mixed> $cfg Experiment config.
+	 * @param string               $arm Arm.
+	 * @return bool
+	 */
+	public static function currently_suppressed( array $cfg, $arm ) {
+		if ( ! class_exists( 'RWGO_Sitewide', false ) ) {
+			return false;
+		}
+		$page_id = self::page_for_arm( $cfg, sanitize_key( (string) $arm ) );
+		return $page_id > 0 && RWGO_Sitewide::would_handle_page( $page_id );
+	}
+
+	/**
+	 * @param array<string, mixed> $cfg Config.
+	 * @param string               $arm Arm.
+	 * @return int
+	 */
+	private static function page_for_arm( array $cfg, $arm ) {
+		foreach ( isset( $cfg['variants'] ) && is_array( $cfg['variants'] ) ? $cfg['variants'] : array() as $v ) {
+			if ( is_array( $v ) && isset( $v['variant_id'] ) && sanitize_key( (string) $v['variant_id'] ) === $arm ) {
+				return isset( $v['page_id'] ) ? (int) $v['page_id'] : 0;
+			}
+		}
+		return 'control' === $arm && isset( $cfg['source_page_id'] ) ? (int) $cfg['source_page_id'] : 0;
 	}
 
 	/**

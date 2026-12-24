@@ -157,6 +157,8 @@ Staging upload only. Not tagged and not published to the ReactWoo update catalog
   - valid-only exposure and conversion `aggregates` with provenance, so Decision Cloud never derives valid results from lifetime totals.
 
   Unassessed or unreadable records fail closed: `eligible: false`, no aggregates, no winner. Schema and shared fixtures (valid, partial, restart, new epoch, missing, malformed) are in `docs/contracts/`; documented in `docs/MEASUREMENT-CONTRACT.md`.
+- **Returning visitors (P21-1).** A conversion is no longer credited while a site-wide test is switching the page test off, even when an earlier delivery cookie names the arm. Applies to REST goals (`recorded: false, reason: suppressed`) and to WooCommerce server-side goals, which now also require a delivery rather than just an assignment.
+- **Exposure under-count (O1).** Exposures were de-duplicated on the assignment cookie, which holds only the experiment-to-arm map and is the same for many visitors. Forty visitors could record two exposures, which inflated conversion rates (for example 2,200%). Exposures are now de-duplicated per browser, using a random first-party `rwgo_vid` cookie set only when measurement is allowed. Site-wide goal de-duplication uses the same id.
 - **Epochs.** The delivery cookie records the measurement epoch. After a restart or new epoch, an older delivery no longer credits conversions until the visitor is delivered again.
 
 ## [0.5.14] - 2026-12-24

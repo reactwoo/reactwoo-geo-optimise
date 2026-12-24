@@ -17,6 +17,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class RWGO_Exposure {
 
+	/** Per-browser measurement id (O1). */
+	const VISITOR_COOKIE = 'rwgo_vid';
+
 	/**
 	 * Record exposure for a rendered variant (safe to call on every page view).
 	 *
@@ -90,17 +93,10 @@ class RWGO_Exposure {
 	 * @return string
 	 */
 	public static function session_hash() {
-		$raw   = '';
-		$names = array( 'rwgo_ab', 'rwgo_site' );
-		if ( class_exists( 'RWGO_Assignment', false ) ) {
-			array_unshift( $names, RWGO_Assignment::COOKIE );
-		}
-		foreach ( array_unique( $names ) as $cookie_name ) {
-			if ( ! empty( $_COOKIE[ $cookie_name ] ) && is_string( $_COOKIE[ $cookie_name ] ) ) {
-				$raw = (string) wp_unslash( $_COOKIE[ $cookie_name ] );
-				break;
-			}
-		}
+		// O1: dedupe per visitor. The assignment cookie holds only the
+		// experiment => arm map, which is the same for many visitors, so it
+		// must not be used as an identity.
+		$raw = self::visitor_id();
 		if ( '' === $raw ) {
 			$fingerprint = class_exists( 'RWGO_Theme_Context', false ) ? RWGO_Theme_Context::may_use_network_fingerprint() : true;
 			if ( ! $fingerprint ) {
@@ -111,6 +107,34 @@ class RWGO_Exposure {
 			$raw = $ip . '|' . $ua . '|' . gmdate( 'Y-m-d' );
 		}
 		return substr( hash( 'sha256', $raw ), 0, 32 );
+	}
+
+	/**
+	 * Random per-browser id in the first-party HttpOnly cookie rwgo_vid,
+	 * created on first need. Only reached after the measurement-consent check
+	 * in record(). Empty when it cannot be set (output already started).
+	 *
+	 * @return string
+	 */
+	public static function visitor_id() {
+		if ( ! empty( $_COOKIE[ self::VISITOR_COOKIE ] ) && is_string( $_COOKIE[ self::VISITOR_COOKIE ] ) ) {
+			$v = preg_replace( '/[^a-f0-9]/', '', strtolower( (string) $_COOKIE[ self::VISITOR_COOKIE ] ) );
+			if ( 32 === strlen( (string) $v ) ) {
+				return 'vid:' . $v;
+			}
+		}
+		if ( headers_sent() ) {
+			return '';
+		}
+		$v    = bin2hex( random_bytes( 16 ) );
+		$path = defined( 'COOKIEPATH' ) && COOKIEPATH ? COOKIEPATH : '/';
+		$dom  = defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ? COOKIE_DOMAIN : '';
+		setcookie( self::VISITOR_COOKIE, $v, time() + 30 * 86400, $path, $dom, is_ssl(), true );
+		$_COOKIE[ self::VISITOR_COOKIE ] = $v;
+		if ( class_exists( 'RWGO_Cache_Compat', false ) ) {
+			RWGO_Cache_Compat::on_new_assignment_cookie();
+		}
+		return 'vid:' . $v;
 	}
 
 	/**
