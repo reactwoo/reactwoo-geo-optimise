@@ -97,13 +97,20 @@ class RWGO_Self_Updater {
 		if ( isset( $data['data'] ) && is_array( $data['data'] ) ) {
 			$rows[] = $data['data'];
 		}
-		return array_merge(
+		$offer = array_merge(
 			array(
 				'version' => $version,
 				'package' => $package,
 			),
 			self::metadata_from_rows( $rows )
 		);
+		foreach ( $rows as $row ) {
+			if ( is_array( $row ) && array_key_exists( 'sha256', $row ) ) {
+				$offer['sha256'] = $row['sha256'];
+				break;
+			}
+		}
+		return $offer;
 	}
 
 	/**
@@ -217,7 +224,54 @@ class RWGO_Self_Updater {
 		if ( null === $offer || ! self::package_is_https( $offer['package'] ) || ! function_exists( 'download_url' ) ) {
 			return $reply;
 		}
-		return download_url( $offer['package'], 300 );
+		$sha256 = array_key_exists( 'sha256', $offer ) ? $offer['sha256'] : null;
+		return self::verify_download( download_url( $offer['package'], 300 ), $sha256 );
+	}
+
+	/**
+	 * Check a downloaded update zip against the sha256 published by reactwoo-api.
+	 *
+	 * When the API sends no sha256 (older API), the download is returned as before.
+	 * When it sends one, the file must match; a malformed value fails closed.
+	 *
+	 * @param mixed $tmp_file Result of download_url(): local path or WP_Error.
+	 * @param mixed $sha256   Expected sha256 from the API, or null when absent.
+	 * @return mixed The verified local path, the original error, or a WP_Error.
+	 */
+	public static function verify_download( $tmp_file, $sha256 ) {
+		if ( ( function_exists( 'is_wp_error' ) && is_wp_error( $tmp_file ) ) || ( class_exists( 'WP_Error', false ) && $tmp_file instanceof WP_Error ) || ! is_string( $tmp_file ) || '' === $tmp_file ) {
+			return $tmp_file;
+		}
+		if ( null === $sha256 || '' === $sha256 ) {
+			return $tmp_file;
+		}
+		$expected = is_string( $sha256 ) ? strtolower( trim( $sha256 ) ) : '';
+		if ( ! preg_match( '/^[a-f0-9]{64}$/', $expected ) ) {
+			self::discard_download( $tmp_file );
+			return new WP_Error(
+				'rwgo_updater_bad_sha256',
+				'ReactWoo returned an invalid checksum for this update, so it was not installed.'
+			);
+		}
+		$actual = is_readable( $tmp_file ) ? hash_file( 'sha256', $tmp_file ) : false;
+		if ( ! is_string( $actual ) || ! hash_equals( $expected, strtolower( $actual ) ) ) {
+			self::discard_download( $tmp_file );
+			return new WP_Error(
+				'rwgo_updater_sha256_mismatch',
+				'The downloaded ReactWoo update did not match its published checksum, so it was not installed. Open Plugins and try again.'
+			);
+		}
+		return $tmp_file;
+	}
+
+	/**
+	 * @param string $tmp_file Downloaded temp file.
+	 * @return void
+	 */
+	private static function discard_download( $tmp_file ) {
+		if ( is_string( $tmp_file ) && '' !== $tmp_file && file_exists( $tmp_file ) ) {
+			unlink( $tmp_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+		}
 	}
 
 	/**
