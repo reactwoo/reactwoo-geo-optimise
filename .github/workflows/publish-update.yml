@@ -197,6 +197,9 @@ jobs:
 
       - name: Publish release metadata to API
         shell: bash
+        env:
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+          RELEASE_ASSET_BASE_URL: ${{ vars.RELEASE_ASSET_BASE_URL }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -216,6 +219,20 @@ jobs:
               json.dump(payload, fh, separators=(",", ":"))
           PY
           python -m json.tool publish-payload.json >/dev/null
+
+          # Decision 415a: add min_wp, tested_up_to, changelog_html and any existing
+          # icon/banner URLs from readme.txt and committed assets. Keys without a
+          # value, or artwork that does not exist, are left out.
+          ASSET_ARGS=()
+          if [[ -n "${RELEASE_ASSET_BASE_URL:-}" ]]; then
+            ASSET_ARGS+=(--asset-base-url "${RELEASE_ASSET_BASE_URL}")
+          else
+            ASSET_ARGS+=(--github-raw)
+          fi
+          python3 scripts/release_metadata.py --root . "${ASSET_ARGS[@]}" \
+            --repo-private "${REPO_PRIVATE:-}" \
+            --merge publish-payload.json --out publish-payload.json
+          python3 -m json.tool publish-payload.json >/dev/null
 
           # Retry: transient 502/503 from proxy or brief Node restarts (curl retries 5xx by default).
           curl --fail-with-body -sS -X POST "${API_PUBLISH_URL}" \
