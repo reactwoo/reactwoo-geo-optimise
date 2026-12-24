@@ -137,6 +137,21 @@ Staging upload only. Not tagged and not published to the ReactWoo update catalog
 
 ## [Unreleased]
 
+## [0.5.15] - 2026-12-24
+
+### Fixed
+- **Measurement integrity (D1, all plans).** Page tests were measured by assignment instead of by what visitors saw. While a site-wide test with a header or footer split was active, every page test was switched off, yet each still recorded exposure and conversions for the visitor's assigned arm, including variant B, though the visitor saw control. The same happened on pages in a site-wide test's page map. Now:
+  - A per-request delivery record (`RWGO_Delivery`) decides what was delivered. An arm counts only on its own page, when no site-wide test took over the request, and when the visitor's existing assignment equals that arm. Recording never creates an assignment.
+  - Exposure, the "served" counter and the tracking script use the delivered arm only.
+  - Pages served from a full-page cache report their exposure through a new `POST rwgo/v1/exposure` endpoint. The server checks it against the same rules, including whether a site-wide test would take over that page.
+  - A conversion is credited only to the arm this browser was shown, using a signed `rwgo_dlv` cookie set on delivery. Other conversions return `recorded: false, reason: not_delivered`.
+- **Unreliable history is flagged, not deleted.** On first load, each page test's history is assessed against the site-wide tests' event history:
+  - **valid:** no overlap, so nothing changes;
+  - **partial:** the overlapping periods, padded a day each side, are flagged;
+  - **restart:** events from a deleted test overlap, so validity can't be established and a new measurement epoch starts.
+
+  Flagged periods are kept as raw data but left out of winner calculations and automatic promotion. Those tests are judged on valid-period exposures only. Reports show a plain-language notice, and the AI/Cloud snapshot gets an additive `measurement` field so recommendations ignore the same periods.
+
 ## [0.5.14] - 2026-12-24
 
 ### Security

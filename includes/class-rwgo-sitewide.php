@@ -310,6 +310,30 @@ class RWGO_Sitewide {
 	}
 
 	/**
+	 * Whether the active site-wide test would take over a normal request for
+	 * this page. It mirrors maybe_apply() without changing any state, for
+	 * checks made outside the page request (an exposure reported by the
+	 * browser from a cached page). Previews are not considered.
+	 *
+	 * @param int $page_id Page id.
+	 * @return bool
+	 */
+	public static function would_handle_page( $page_id ) {
+		$page_id = (int) $page_id;
+		$cfg     = self::active_config();
+		if ( null === $cfg || $page_id <= 0 ) {
+			return false;
+		}
+		if ( null !== self::row_for_variant_page( $cfg, $page_id ) ) {
+			return true;
+		}
+		if ( self::current_variant_theme_locked( $page_id ) ) {
+			return false;
+		}
+		return null !== self::row_for_source_page( $cfg, $page_id ) || self::theme_split_active( $cfg );
+	}
+
+	/**
 	 * @param string $visitor_id     Stored id.
 	 * @param string $experiment_key Experiment key.
 	 * @param float  $control_weight Weight for control, 0–1.

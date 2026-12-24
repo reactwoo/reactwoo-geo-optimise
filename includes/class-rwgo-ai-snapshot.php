@@ -96,6 +96,22 @@ class RWGO_AI_Snapshot {
 	}
 
 	/**
+	 * @param string $key Experiment key.
+	 * @return array{status:string, valid_since:string, unreliable_periods:int}
+	 */
+	private static function measurement_row( $key ) {
+		if ( '' === $key || ! class_exists( 'RWGO_Measurement_Epochs', false ) ) {
+			return array( 'status' => 'valid', 'valid_since' => '', 'unreliable_periods' => 0 );
+		}
+		$m = RWGO_Measurement_Epochs::summary( $key );
+		return array(
+			'status'             => (string) $m['status'],
+			'valid_since'        => 'restart' === $m['status'] ? (string) $m['epoch_start'] : '',
+			'unreliable_periods' => count( $m['unreliable'] ),
+		);
+	}
+
+	/**
 	 * @return array<int, array<string, mixed>>
 	 */
 	private static function collect_experiments() {
@@ -115,6 +131,9 @@ class RWGO_AI_Snapshot {
 				'source_page_id'  => isset( $cfg['source_page_id'] ) ? absint( $cfg['source_page_id'] ) : 0,
 				'goal_type'       => isset( $cfg['goal_type'] ) ? sanitize_key( (string) $cfg['goal_type'] ) : '',
 				'targeting_mode'  => isset( $cfg['targeting']['mode'] ) ? sanitize_key( (string) $cfg['targeting']['mode'] ) : '',
+				// D1 (additive): recommendations must ignore results from before
+				// valid_since, and from unreliable periods, for this test.
+				'measurement'     => self::measurement_row( $key ),
 			);
 			if ( count( $rows ) >= self::MAX_EXPERIMENT_ROWS ) {
 				break;

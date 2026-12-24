@@ -6,7 +6,7 @@
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 define( 'RWGA_PATH', dirname( __DIR__ ) . '/merged-geo-ai/' );
 define( 'RWGA_VERSION', '0.4.68' );
-define( 'RWGO_VERSION', '0.5.14' );
+define( 'RWGO_VERSION', '0.5.15' );
 
 $GLOBALS['rwga_test_options'] = array();
 $GLOBALS['rwga_test_filters'] = array();
@@ -68,6 +68,16 @@ if ( ! function_exists( 'sanitize_text_field' ) ) {
 	 */
 	function sanitize_text_field( $str ) {
 		return is_scalar( $str ) ? (string) $str : '';
+	}
+}
+
+if ( ! function_exists( 'wp_unslash' ) ) {
+	/**
+	 * @param mixed $value Value.
+	 * @return mixed
+	 */
+	function wp_unslash( $value ) {
+		return is_string( $value ) ? stripslashes( $value ) : $value;
 	}
 }
 

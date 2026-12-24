@@ -5,7 +5,7 @@ Tested up to: 7.2
 Requires PHP: 8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
-Stable tag: 0.5.14
+Stable tag: 0.5.15
 AI-assisted conversion optimisation and experiments on ReactWoo Geo Core. Includes merged Geo AI (review, recommendations, drafts) in the Optimise hub.
 
 == Description ==
@@ -24,6 +24,9 @@ See Geo Core `docs/phases/phase-6.md` for the author checklist, `docs/MERGE-GEO-
 2. Activate this plugin.
 
 == Changelog ==
+
+= 0.5.15 =
+* **Measurement fix for all plans.** Page tests are now measured by what each visitor actually saw. Previously, while a site-wide header or footer test was running, page tests were switched off but still counted visitors and conversions for the version each visitor was assigned. Affected earlier results are kept but left out of winner calculations, and the report says so.
 
 = 0.5.14 =
 * **Security:** updates are checked against their published SHA-256 checksum before installing; a mismatch or missing checksum stops the update.

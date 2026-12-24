@@ -103,6 +103,8 @@ class RWGO_Plugin {
 		require_once RWGO_PATH . 'includes/class-rwgo-event-payload.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-element-key.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-exposure.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-delivery.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-measurement-epochs.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-tracking-manifest.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-measurement-stamper.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-blueprint-page-writer.php';
@@ -146,6 +148,7 @@ class RWGO_Plugin {
 		RWGO_Insights_Provider::init();
 		RWGO_Experiment_CPT::init();
 		RWGO_Event_Store::init();
+		RWGO_Measurement_Epochs::init();
 		RWGO_REST_Tracking::init();
 		RWGO_REST_Defined_Goals::init();
 		RWGO_Elementor_Goals::init();

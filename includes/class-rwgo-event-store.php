@@ -164,17 +164,18 @@ class RWGO_Event_Store {
 	 * Count exposure rows per variant for an experiment.
 	 *
 	 * @param string $experiment_key Key.
+	 * @param bool   $valid_only     Leave out periods flagged unreliable (D1).
 	 * @return array<string, int> variant_id => count
 	 */
-	public static function count_exposures_by_variant( $experiment_key ) {
+	public static function count_exposures_by_variant( $experiment_key, $valid_only = false ) {
 		global $wpdb;
 		$table = self::table_name();
 		$key   = sanitize_text_field( (string) $experiment_key );
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name.
+		$excl  = $valid_only ? self::excluded_periods_sql( $key ) : array( 'sql' => '', 'args' => array() );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- table name; placeholders match args.
 		$sql = $wpdb->prepare(
-			"SELECT variant_id, COUNT(*) AS c FROM {$table} WHERE experiment_key = %s AND event_type = %s GROUP BY variant_id",
-			$key,
-			'experiment_exposure'
+			"SELECT variant_id, COUNT(*) AS c FROM {$table} WHERE experiment_key = %s AND event_type = %s" . $excl['sql'] . ' GROUP BY variant_id',
+			array_merge( array( $key, 'experiment_exposure' ), $excl['args'] )
 		);
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		$rows = $wpdb->get_results( $sql, ARRAY_A );
@@ -191,6 +192,24 @@ class RWGO_Event_Store {
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * SQL that leaves out an experiment's unreliable measurement periods.
+	 *
+	 * @param string $experiment_key Key.
+	 * @return array{sql:string, args:list<string>}
+	 */
+	public static function excluded_periods_sql( $experiment_key ) {
+		$sql  = '';
+		$args = array();
+		$periods = class_exists( 'RWGO_Measurement_Epochs', false ) ? RWGO_Measurement_Epochs::unreliable_periods( (string) $experiment_key ) : array();
+		foreach ( $periods as $p ) {
+			$sql   .= ' AND NOT (created_at_gmt >= %s AND created_at_gmt < %s)';
+			$args[] = (string) $p['start'];
+			$args[] = (string) $p['end'];
+		}
+		return array( 'sql' => $sql, 'args' => $args );
 	}
 
 	/**
@@ -283,9 +302,10 @@ class RWGO_Event_Store {
 	 * @param string               $experiment_key Key.
 	 * @param array<string, mixed> $config         Experiment config.
 	 * @param list<string>|null    $variant_slugs  If set, count only these variant ids (e.g. union of config + stats); otherwise config variants only.
+	 * @param bool                 $valid_only     Leave out periods flagged unreliable (D1).
 	 * @return array<string, int> variant_id => count.
 	 */
-	public static function count_total_conversions_by_variant( $experiment_key, array $config, $variant_slugs = null ) {
+	public static function count_total_conversions_by_variant( $experiment_key, array $config, $variant_slugs = null, $valid_only = false ) {
 		global $wpdb;
 		$table = self::table_name();
 		$key   = sanitize_text_field( (string) $experiment_key );
@@ -344,6 +364,11 @@ class RWGO_Event_Store {
 			}
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name.
 			$sql = "SELECT COUNT(*) FROM {$table} WHERE " . implode( ' AND ', $where ) . ' AND (' . implode( ' OR ', $ors ) . ')';
+			if ( $valid_only ) {
+				$excl = self::excluded_periods_sql( $key );
+				$sql .= $excl['sql'];
+				$args = array_merge( $args, $excl['args'] );
+			}
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- placeholders match $args.
 			$prepared = $wpdb->prepare( $sql, $args );
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared

@@ -177,6 +177,12 @@ $rwgo_hub_embed = ! empty( $rwgo_optimise_hub_embed );
 					<?php if ( '' !== $insight_line ) : ?>
 						<p class="rwgo-report-summary__insight"><?php echo esc_html( $insight_line ); ?></p>
 					<?php endif; ?>
+					<?php
+					$integrity_notice = isset( $analysis['measurement_integrity']['notice'] ) ? (string) $analysis['measurement_integrity']['notice'] : '';
+					if ( '' !== $integrity_notice ) :
+						?>
+						<p class="rwgo-report-summary__integrity notice notice-warning inline"><?php echo esc_html( $integrity_notice ); ?></p>
+					<?php endif; ?>
 				</div>
 				<ul class="rwgo-report-meta">
 					<li><?php esc_html_e( 'Status:', 'reactwoo-geo-optimise' ); ?> <?php echo esc_html( $st ); ?></li>
