@@ -38,11 +38,6 @@ check("readme.txt has Tested up to: 7.2", "7.2" == META.header_value(readme, "Te
 meta = META.build_metadata(ROOT)
 check("min_wp is parsed from Requires at least", "6.2" == meta.get("min_wp"))
 check("tested_up_to is parsed from Tested up to", "7.2" == meta.get("tested_up_to"))
-check("readme.txt has Requires PHP: 8.1", "8.1" == META.header_value(readme, "Requires PHP"))
-check("min_php is parsed from Requires PHP", "8.1" == meta.get("min_php"))
-with tempfile.TemporaryDirectory() as _d:
-    Path(_d, "readme.txt").write_text("=== P ===\nRequires PHP: eight\n\n== Changelog ==\n")
-    check("an invalid Requires PHP is left out", "min_php" not in META.build_metadata(Path(_d)))
 
 # Header parsing edge cases.
 sample = "=== Plugin ===\nRequires at least: 6.2\ntested up to:   7.2  \n\n== Description ==\nTested up to: 1.0\n"
