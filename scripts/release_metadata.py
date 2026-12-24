@@ -6,6 +6,7 @@ POST /api/v5/updates/publish accepts or is being extended to accept:
 
   min_wp          from the "Requires at least:" header
   tested_up_to    from the "Tested up to:" header
+  min_php         from the "Requires PHP:" header
   changelog_html  from the "== Changelog ==" section
   icons           {"1x": url, "2x": url} or {"svg": url}, only for files that exist
   banners         {"low": url, "high": url}, only for files that exist
@@ -202,6 +203,9 @@ def build_metadata(root: Path, base_url: str = "", max_versions: int = 0) -> dic
         meta["min_wp"] = min_wp
     if tested and VERSION_RE.match(tested):
         meta["tested_up_to"] = tested
+    min_php = header_value(readme, "Requires PHP")
+    if min_php and VERSION_RE.match(min_php):
+        meta["min_php"] = min_php
     log = changelog_html(readme, max_versions)
     if log:
         meta["changelog_html"] = log

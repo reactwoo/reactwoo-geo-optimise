@@ -229,7 +229,9 @@ jobs:
           else
             ASSET_ARGS+=(--github-raw)
           fi
-          python3 scripts/release_metadata.py --root . "${ASSET_ARGS[@]}" \
+          # The API refuses changelog_html over 100,000 characters, so send the
+          # 15 most recent releases; the full history stays in readme.txt.
+          python3 scripts/release_metadata.py --root . "${ASSET_ARGS[@]}" --max-versions 15 \
             --repo-private "${REPO_PRIVATE:-}" \
             --merge publish-payload.json --out publish-payload.json
           python3 -m json.tool publish-payload.json >/dev/null
