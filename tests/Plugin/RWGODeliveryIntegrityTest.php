@@ -8,6 +8,7 @@
 
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-sitewide.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-assignment.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-experiment-service.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-delivery.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-measurement-epochs.php';
 
@@ -185,5 +186,26 @@ class RWGODeliveryIntegrityTest extends PHPUnit\Framework\TestCase {
 			'2026-12-24 09:00:00'
 		);
 		$this->assertSame( 'valid', $r['status'] );
+	}
+
+	public function test_unpublished_variant_b_is_never_delivered(): void {
+		$GLOBALS['rwgo_test_post_status'][11] = 'draft';
+		try {
+			$cfg = array(
+				'experiment_key' => 'exp_draft',
+				'status'         => 'active',
+				'source_page_id' => 10,
+				'variants'       => array(
+					array( 'variant_id' => 'control', 'page_id' => 10 ),
+					array( 'variant_id' => 'var_b', 'page_id' => 11 ),
+				),
+			);
+			$_COOKIE[ RWGO_Assignment::COOKIE ] = wp_json_encode( array( 'exp_draft' => 'var_b' ) );
+			$r = RWGO_Delivery::resolve( $cfg, 11 );
+			$this->assertFalse( $r['delivered'] );
+			$this->assertSame( 'variant_not_routable', $r['reason'] );
+		} finally {
+			unset( $GLOBALS['rwgo_test_post_status'][11] );
+		}
 	}
 }

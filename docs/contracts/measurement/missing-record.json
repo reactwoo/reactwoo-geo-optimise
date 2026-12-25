@@ -1,0 +1,19 @@
+{
+    "case": "missing-record",
+    "input": {
+        "assessed": true,
+        "stored_meta": null
+    },
+    "measurement": {
+        "schema": "rwgo.measurement/v1",
+        "status": "unassessed",
+        "reason": "missing_record",
+        "epoch": 1,
+        "revision": "6f1c2e52866f2779",
+        "valid_since": null,
+        "unreliable_periods": [],
+        "interval_semantics": "utc_half_open",
+        "eligible": false,
+        "aggregates": null
+    }
+}

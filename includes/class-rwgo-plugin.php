@@ -172,15 +172,11 @@ class RWGO_Plugin {
 		RWGO_Platform_Capabilities::init();
 		RWGO_Admin::init();
 
-		add_action(
-			'plugins_loaded',
-			static function () {
-				if ( class_exists( 'WooCommerce', false ) ) {
-					RWGO_WooCommerce_Goals::register();
-				}
-			},
-			20
-		);
+		// WC21-6: this boot runs inside plugins_loaded priority 20, so a
+		// callback added to that same priority is never called (since 0.2.0
+		// server-side WooCommerce goals were never hooked). Register directly;
+		// the hooks attach on woocommerce_init and do nothing without WooCommerce.
+		RWGO_WooCommerce_Goals::register();
 
 		add_action( 'init', array( __CLASS__, 'register_satellite_updater' ), 1 );
 

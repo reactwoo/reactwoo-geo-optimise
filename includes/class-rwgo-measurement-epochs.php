@@ -64,10 +64,110 @@ final class RWGO_Measurement_Epochs {
 	 * @return void
 	 */
 	public static function maybe_assess() {
+		$fresh = false;
 		if ( ! self::is_assessed() ) {
 			self::assess_all( gmdate( 'Y-m-d H:i:s' ) );
+			$fresh = true;
 		}
 		self::maybe_restart_for_undercount();
+		if ( $fresh || false === get_transient( self::SWEEP_TRANSIENT ) ) {
+			self::ensure_records( gmdate( 'Y-m-d H:i:s' ) );
+			set_transient( self::SWEEP_TRANSIENT, 1, HOUR_IN_SECONDS );
+		}
+	}
+
+	/** Throttle for the record sweep. */
+	const SWEEP_TRANSIENT = 'rwgo_mi_record_sweep';
+
+	/**
+	 * S21-4: give every experiment that has no integrity record an explicit
+	 * one. Existing records, including malformed ones, are never overwritten
+	 * (malformed stays "unknown" until someone looks at it).
+	 *
+	 * @param string $now GMT datetime.
+	 * @return int Records written.
+	 */
+	public static function ensure_records( $now ) {
+		$done        = get_option( self::ASSESSED_OPTION, array() );
+		$assessed_at = is_array( $done ) && self::is_datetime( $done['assessed_at'] ?? '' ) ? (string) $done['assessed_at'] : '';
+		if ( '' === $assessed_at ) {
+			return 0;
+		}
+		$windows = self::event_windows();
+		$n       = 0;
+		foreach ( self::experiments() as $row ) {
+			$raw = get_post_meta( $row['id'], self::META, true );
+			if ( '' !== $raw && false !== $raw && null !== $raw ) {
+				continue;
+			}
+			$first = isset( $windows[ $row['key'] ] ) ? (string) $windows[ $row['key'] ]['first'] : null;
+			update_post_meta( $row['id'], self::META, self::initial_record( $first, $assessed_at, (string) $now ) );
+			++$n;
+		}
+		self::reset_cache();
+		return $n;
+	}
+
+	/**
+	 * Write a record for one new experiment straight away (creation), so it
+	 * never waits for the hourly sweep. No-op when a record exists.
+	 *
+	 * @param int $post_id Experiment post.
+	 * @return bool Written.
+	 */
+	public static function ensure_record_for( $post_id ) {
+		$post_id = (int) $post_id;
+		$raw     = $post_id > 0 ? get_post_meta( $post_id, self::META, true ) : 'x';
+		if ( '' !== $raw && false !== $raw && null !== $raw ) {
+			return false;
+		}
+		$done        = get_option( self::ASSESSED_OPTION, array() );
+		$assessed_at = is_array( $done ) && self::is_datetime( $done['assessed_at'] ?? '' ) ? (string) $done['assessed_at'] : '';
+		if ( '' === $assessed_at ) {
+			return false;
+		}
+		$cfg     = class_exists( 'RWGO_Experiment_Repository', false ) ? RWGO_Experiment_Repository::get_config( $post_id ) : array();
+		$key     = isset( $cfg['experiment_key'] ) ? sanitize_key( (string) $cfg['experiment_key'] ) : '';
+		$windows = '' !== $key ? self::event_windows() : array();
+		$first   = isset( $windows[ $key ] ) ? (string) $windows[ $key ]['first'] : null;
+		update_post_meta( $post_id, self::META, self::initial_record( $first, $assessed_at, gmdate( 'Y-m-d H:i:s' ) ) );
+		self::reset_cache();
+		return true;
+	}
+
+	/**
+	 * Initial record for an experiment that has none. Pure.
+	 *
+	 * - No events yet: valid from now.
+	 * - Every event recorded after the site assessment (so under 0.5.15
+	 *   delivery-based, per-browser measurement): valid from the assessment.
+	 * - Any older event: its history cannot be verified, so measurement
+	 *   restarts now and everything before is excluded.
+	 *
+	 * @param string|null $first_event First event time (GMT) or null.
+	 * @param string      $assessed_at Site assessment time (GMT).
+	 * @param string      $now         GMT datetime.
+	 * @return array<string, mixed>
+	 */
+	public static function initial_record( $first_event, $assessed_at, $now ) {
+		$base = array( 'schema' => self::SCHEMA, 'unreliable' => array() );
+		if ( null === $first_event || '' === $first_event ) {
+			return array_merge( $base, array( 'status' => 'valid', 'reason' => 'initialised_no_history', 'epoch' => 1, 'epoch_start' => (string) $now, 'valid_since' => (string) $now ) );
+		}
+		if ( (string) $first_event >= (string) $assessed_at ) {
+			return array_merge( $base, array( 'status' => 'valid', 'reason' => 'initialised_after_assessment', 'epoch' => 1, 'epoch_start' => (string) $assessed_at, 'valid_since' => (string) $assessed_at ) );
+		}
+		return array_merge(
+			$base,
+			array(
+				'status'      => 'restart',
+				'reason'      => 'history_unverified',
+				'epoch'       => 2,
+				'epoch_start' => (string) $now,
+				'valid_since' => (string) $now,
+				'unreliable'  => array( array( 'start' => '1970-01-01 00:00:00', 'end' => (string) $now ) ),
+			)
+		);
 	}
 
 	/** One-off O1 restart record. */
@@ -316,7 +416,13 @@ final class RWGO_Measurement_Epochs {
 			$out['status']      = 'unassessed';
 			$out['reason']      = 'assessment_pending';
 			$out['fail_closed'] = true;
-		} elseif ( null !== $meta && '' !== $meta ) {
+		} elseif ( null === $meta || '' === $meta ) {
+			// S21-4: an assessed site does not make an experiment's history
+			// reliable. No record, no results.
+			$out['status']      = 'unassessed';
+			$out['reason']      = 'missing_record';
+			$out['fail_closed'] = true;
+		} else {
 			$parsed = self::parse_meta( $meta );
 			if ( null === $parsed ) {
 				$out['status']      = 'unknown';
@@ -411,7 +517,9 @@ final class RWGO_Measurement_Epochs {
 				/* translators: %s: date measurement restarted (UTC). */
 				return sprintf( __( 'Results before %s could not be confirmed as reliable, so measurement restarted then. Earlier data is kept but not used to pick a winner.', 'reactwoo-geo-optimise' ), substr( (string) $state['valid_since'], 0, 10 ) );
 			case 'unassessed':
-				return __( 'Measurement checks for this test have not run yet. No winner is shown until they have.', 'reactwoo-geo-optimise' );
+				return 'missing_record' === $state['reason']
+					? __( 'This test has no measurement record yet, so its results cannot be trusted and no winner is shown. Geo Optimise creates one automatically within the hour; results then count from that point, and earlier data is kept but not used.', 'reactwoo-geo-optimise' )
+					: __( 'Measurement checks for this test have not run yet. No winner is shown until they have.', 'reactwoo-geo-optimise' );
 			case 'unknown':
 				return __( 'This test\'s measurement record could not be read, so no winner is shown. Contact support if this persists.', 'reactwoo-geo-optimise' );
 		}

@@ -170,7 +170,7 @@ An arm counts only when it was **delivered**: the page rendered is that arm's pa
 | `valid` | No overlap with a site-wide test. | yes |
 | `partial` | Overlapping periods flagged in `unreliable_periods`. | yes, outside them |
 | `restart` | Validity couldn't be established. A new epoch starts at `valid_since`. | yes, from `valid_since`. With no data yet, treat as insufficient data. |
-| `unassessed` | The one-off assessment hasn't run on this site. | **no** (fail closed) |
+| `unassessed` | The one-off assessment hasn't run on this site (`reason: assessment_pending`), **or** this experiment has no integrity record (`reason: missing_record`, S21-4). An assessed site does not make an experiment's history reliable. | **no** (fail closed) |
 | `unknown` | The stored record is malformed. | **no** (fail closed) |
 
 Any `schema` value other than `rwgo.measurement/v1`, or a missing block, is treated like `unknown`.
@@ -189,7 +189,17 @@ Each `geo_optimise.experiments[]` row carries `measurement`. Schema: `docs/contr
 
 ### Shared fixtures
 
-`docs/contracts/measurement/` has one fixture per case: `valid`, `partial`, `restart`, `new-epoch`, `missing` (unassessed) and `malformed`. Each holds the stored input and the exact `measurement` block. `tests/Plugin/RWGOMeasurementContractTest.php` checks the code still produces them byte for byte.
+`docs/contracts/measurement/` has one fixture per case: `valid`, `partial`, `restart`, `new-epoch`, `missing` (site unassessed), `missing-record` (assessed site, no record for the experiment) and `malformed`.
+
+### Explicit records (S21-4)
+
+Every experiment gets an explicit record. Nothing is assumed:
+
+- **No events yet:** valid from now.
+- **All events after the site assessment** (so recorded with 0.5.15 delivery-based, per-browser counting): valid from the assessment.
+- **Any older event:** `restart` (`history_unverified`), counting from now.
+
+Records are written when a test is created, when the site-wide test is saved, and by an hourly admin sweep. An existing record, malformed or not, is never overwritten. Each holds the stored input and the exact `measurement` block. `tests/Plugin/RWGOMeasurementContractTest.php` checks the code still produces them byte for byte.
 
 ## Not in this phase
 

@@ -9,6 +9,7 @@
 
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-sitewide.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-assignment.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-experiment-service.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-delivery.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-measurement-epochs.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-exposure.php';
@@ -61,7 +62,7 @@ class RWGOMeasurementContractTest extends PHPUnit\Framework\TestCase {
 
 	public function test_every_shared_fixture_is_reproduced_exactly(): void {
 		$files = $this->fixtures();
-		$this->assertSame( array( 'malformed', 'missing', 'new-epoch', 'partial', 'restart', 'valid' ), $this->sorted( array_keys( $files ) ) );
+		$this->assertSame( array( 'malformed', 'missing', 'missing-record', 'new-epoch', 'partial', 'restart', 'valid' ), $this->sorted( array_keys( $files ) ) );
 		foreach ( $files as $name => $args ) {
 			$doc   = json_decode( (string) file_get_contents( $args[0] ), true );
 			$state = RWGO_Measurement_Epochs::state( (bool) $doc['input']['assessed'], $doc['input']['stored_meta'], false );
@@ -106,7 +107,10 @@ class RWGOMeasurementContractTest extends PHPUnit\Framework\TestCase {
 		foreach ( $bad as $i => $meta ) {
 			$this->assertSame( 'unknown', RWGO_Measurement_Epochs::state( true, $meta )['status'], "case {$i}" );
 		}
-		$this->assertSame( 'valid', RWGO_Measurement_Epochs::state( true, null )['status'], 'no meta after assessment means no overlap was found' );
+		$missing = RWGO_Measurement_Epochs::state( true, null );
+		$this->assertSame( 'unassessed', $missing['status'], 'S21-4: an assessed site does not make a test without a record reliable' );
+		$this->assertSame( 'missing_record', $missing['reason'] );
+		$this->assertTrue( $missing['fail_closed'] );
 	}
 
 	public function test_exclusion_is_half_open_and_honours_valid_since(): void {
@@ -197,6 +201,39 @@ class RWGOMeasurementContractTest extends PHPUnit\Framework\TestCase {
 		$this->assertSame( '', RWGO_Delivery::delivered_arm( 'exp_home' ) );
 	}
 
+	public function test_s21_4_missing_record_on_an_assessed_site_fails_closed(): void {
+		// Assessed site (setUp), but no record stored for this experiment.
+		$state = RWGO_Measurement_Epochs::summary( 'exp_without_record' );
+		$this->assertSame( 'unassessed', $state['status'] );
+		$this->assertTrue( $state['fail_closed'] );
+		$this->assertSame( ' AND 1 = 0', RWGO_Measurement_Epochs::exclusion_sql( 'exp_without_record' )['sql'], 'no counts' );
+		$row = RWGO_Measurement_Epochs::contract_row( $state, array( 'control' => array( 'exposures' => 500, 'conversions' => 50 ) ), self::COMPUTED_AT );
+		$this->assertFalse( $row['eligible'] );
+		$this->assertNull( $row['aggregates'], 'Cloud gets no counts it could mistake for valid ones' );
+		$this->assertStringContainsString( 'no measurement record', $state['notice'] );
+	}
+
+	public function test_s21_4_initial_records_are_explicit_and_conservative(): void {
+		$assessed = '2026-12-24 09:00:00';
+		$now      = '2026-12-25 10:00:00';
+
+		$none = RWGO_Measurement_Epochs::initial_record( null, $assessed, $now );
+		$this->assertSame( array( 'valid', 'initialised_no_history', 1, $now ), array( $none['status'], $none['reason'], $none['epoch'], $none['valid_since'] ) );
+
+		$after = RWGO_Measurement_Epochs::initial_record( '2026-12-24 12:00:00', $assessed, $now );
+		$this->assertSame( array( 'valid', 'initialised_after_assessment', 1, $assessed ), array( $after['status'], $after['reason'], $after['epoch'], $after['valid_since'] ), 'all data recorded under 0.5.15 counting' );
+
+		$older = RWGO_Measurement_Epochs::initial_record( '2026-11-01 00:00:00', $assessed, $now );
+		$this->assertSame( array( 'restart', 'history_unverified', 2, $now ), array( $older['status'], $older['reason'], $older['epoch'], $older['valid_since'] ) );
+
+		foreach ( array( $none, $after, $older ) as $rec ) {
+			$state = RWGO_Measurement_Epochs::state( true, $rec );
+			$this->assertFalse( $state['fail_closed'], 'every initial record parses as a usable state' );
+		}
+		$restart = RWGO_Measurement_Epochs::state( true, $older );
+		$this->assertSame( $now, $restart['valid_since'], 'history before the restart is excluded' );
+	}
+
 	/** @var array<string, mixed> */
 	private $page_cfg = array(
 		'experiment_key' => 'exp_home',
@@ -265,7 +302,9 @@ class RWGOMeasurementContractTest extends PHPUnit\Framework\TestCase {
 
 		// A malformed visitor cookie is ignored, not trusted as an id.
 		$_COOKIE = array( RWGO_Exposure::VISITOR_COOKIE => 'x' );
-		$this->assertStringNotContainsString( 'vid:', RWGO_Exposure::visitor_id() );
+		$id      = RWGO_Exposure::visitor_id();
+		$this->assertNotSame( 'vid:x', $id );
+		$this->assertMatchesRegularExpression( '/^(|vid:[a-f0-9]{32})$/', $id, 'either no id or a fresh valid one, never the malformed value' );
 	}
 
 

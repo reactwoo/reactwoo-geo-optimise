@@ -20,16 +20,77 @@ class RWGO_WooCommerce_Goals {
 	 * @return void
 	 */
 	public static function register() {
-		add_action( 'woocommerce_init', array( __CLASS__, 'init' ) );
+		if ( self::$registered ) {
+			return;
+		}
+		self::$registered = true;
+		// WC21-6: WooCommerce fires woocommerce_init during init, after this
+		// runs at boot. If it has already fired (late load), attach now.
+		if ( function_exists( 'did_action' ) && did_action( 'woocommerce_init' ) ) {
+			self::init();
+			return;
+		}
+		self::hook( 'woocommerce_init', array( __CLASS__, 'init' ), 10, 1 );
+	}
+
+	/** @var bool */
+	private static $registered = false;
+
+	/** @var bool */
+	private static $initialised = false;
+
+	/**
+	 * Hooks this class added, for tests: list<array{hook:string, priority:int}>.
+	 *
+	 * @var list<array{hook:string, priority:int}>
+	 */
+	private static $hooks = array();
+
+	/**
+	 * @param string   $hook     Hook.
+	 * @param callable $callback Callback.
+	 * @param int      $priority Priority.
+	 * @param int      $args     Accepted args.
+	 * @return void
+	 */
+	private static function hook( $hook, $callback, $priority, $args ) {
+		self::$hooks[] = array( 'hook' => (string) $hook, 'priority' => (int) $priority );
+		if ( function_exists( 'add_action' ) ) {
+			add_action( $hook, $callback, $priority, $args );
+		}
+	}
+
+	/**
+	 * For tests.
+	 *
+	 * @return list<array{hook:string, priority:int}>
+	 */
+	public static function registered_hooks() {
+		return self::$hooks;
+	}
+
+	/**
+	 * For tests.
+	 *
+	 * @return void
+	 */
+	public static function reset_for_tests() {
+		self::$registered  = false;
+		self::$initialised = false;
+		self::$hooks       = array();
 	}
 
 	/**
 	 * @return void
 	 */
 	public static function init() {
-		add_action( 'woocommerce_add_to_cart', array( __CLASS__, 'on_add_to_cart' ), 25, 6 );
-		add_action( 'woocommerce_before_checkout_form', array( __CLASS__, 'on_before_checkout' ), 5 );
-		add_action( 'woocommerce_thankyou', array( __CLASS__, 'on_thankyou' ), 25, 1 );
+		if ( self::$initialised ) {
+			return;
+		}
+		self::$initialised = true;
+		self::hook( 'woocommerce_add_to_cart', array( __CLASS__, 'on_add_to_cart' ), 25, 6 );
+		self::hook( 'woocommerce_before_checkout_form', array( __CLASS__, 'on_before_checkout' ), 5, 1 );
+		self::hook( 'woocommerce_thankyou', array( __CLASS__, 'on_thankyou' ), 25, 1 );
 	}
 
 	/**
@@ -322,8 +383,14 @@ class RWGO_WooCommerce_Goals {
 		if ( ! class_exists( 'RWGO_Delivery', false ) ) {
 			return true;
 		}
+		// WC21-6: consent, as for every other conversion.
+		if ( class_exists( 'RWGO_Theme_Context', false ) && ! RWGO_Theme_Context::allow_measurement() ) {
+			return false;
+		}
 		$key = sanitize_key( (string) ( $cfg['experiment_key'] ?? '' ) );
 		$arm = sanitize_key( (string) $variant_id );
+		// delivered_arm() is empty unless the delivery happened in the current
+		// measurement epoch; suppression is re-checked now.
 		return '' !== $key && RWGO_Delivery::delivered_arm( $key ) === $arm && ! RWGO_Delivery::currently_suppressed( $cfg, $arm );
 	}
 

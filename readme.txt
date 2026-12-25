@@ -26,6 +26,7 @@ See Geo Core `docs/phases/phase-6.md` for the author checklist, `docs/MERGE-GEO-
 == Changelog ==
 
 = 0.5.15 =
+* **Fixed: WooCommerce add-to-cart, checkout and purchase goals were never recorded** (since 0.2.0). They now are, once per checkout session and once per order, and only for visitors who actually saw the version. If you promoted a winner of a test with WooCommerce goals before this version, please review it: purchases were not counted.
 * **Measurement fix for all plans.** Page tests are now measured by what each visitor actually saw. Previously, while a site-wide header or footer test was running, page tests were switched off but still counted visitors and conversions for the version each visitor was assigned. Affected earlier results are kept but left out of winner calculations, and the report says so.
 
 = 0.5.14 =

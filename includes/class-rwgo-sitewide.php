@@ -1320,6 +1320,10 @@ class RWGO_Sitewide {
 		} else {
 			self::persist_config( $cfg, $old );
 		}
+		// S21-4: the site-wide test gets its measurement record at once.
+		if ( class_exists( 'RWGO_Measurement_Epochs', false ) ) {
+			RWGO_Measurement_Epochs::ensure_record_for( (int) get_option( self::POST_OPTION, 0 ) );
+		}
 		if ( $bulk ) {
 			self::start_bulk( $cfg );
 			return;

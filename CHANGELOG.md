@@ -140,6 +140,11 @@ Staging upload only. Not tagged and not published to the ReactWoo update catalog
 ## [0.5.15] - 2026-12-24
 
 ### Fixed
+- **WooCommerce conversions were never recorded (since 0.2.0, WC21-6).** The add-to-cart, begin-checkout and purchase goals were registered from inside the hook that was already running, so WordPress never called them. They are now registered directly, exactly once. A server-side conversion is credited only for a real delivery in the current measurement epoch, with measurement consent and no site-wide suppression. Duplicates are prevented: once per session for checkout, once per order for purchase. Earlier results lacked these conversions entirely; they are excluded by the 0.5.15 restart. Promotions of tests that had WooCommerce goals should be reviewed. See `docs/WC21-6-WOOCOMMERCE-GOALS-IMPACT.md`.
+- **Tests without a measurement record no longer count as reliable (S21-4).** A test with no integrity record now fails closed even on a site that was assessed: no results, no winner, no automatic promotion, and `eligible: false` with no aggregates for Decision Cloud. Records are created explicitly:
+  - valid from the assessment when all of a test's data is newer;
+  - otherwise a restart from now;
+  - new tests get one when they are created.
 - **Measurement integrity (D1, all plans).** Page tests were measured by assignment instead of by what visitors saw. While a site-wide test with a header or footer split was active, every page test was switched off, yet each still recorded exposure and conversions for the visitor's assigned arm, including variant B, though the visitor saw control. The same happened on pages in a site-wide test's page map. Now:
   - A per-request delivery record (`RWGO_Delivery`) decides what was delivered. An arm counts only on its own page, when no site-wide test took over the request, and when the visitor's existing assignment equals that arm. Recording never creates an assignment.
   - Exposure, the "served" counter and the tracking script use the delivered arm only.
