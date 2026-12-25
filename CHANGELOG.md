@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - Unreleased
+
+### Added
+- **Run tests together (paid Geo Optimise).**
+  - A page test now runs alongside a site-wide header and footer test instead of standing aside. Each visitor gets a version of both, chosen separately.
+  - Without the paid plan, page tests stand aside as before and record nothing while a site-wide header and footer test runs.
+- **Several tests on one page, without overlap (paid).**
+  - Each visitor takes part in one test at most, using a traffic split the admin chooses and confirms on the new "Split visitors" screen. Unallocated traffic sees the original page.
+  - Returning visitors stay in the same test while the split is unchanged.
+  - Splits never change silently. Confirming a new split restarts results for those tests: earlier results are kept but not used to pick a winner.
+- **Conflict checks before a test starts (all plans).** Creating, resuming, editing or saving a site-wide test now checks every running test first, and blocks:
+  - two tests on one page without a confirmed split;
+  - a page test on a page the site-wide test replaces;
+  - two tests using the same page;
+  - a second site-wide test.
+
+  Each reason is explained in plain language. A blocked new test is saved paused, never briefly live. The edit screen lists which tests run together, which share traffic and which cannot run together.
+- **How stacked tests combine (paid).** Reports show each combination of this page's version and the header and footer version:
+  - measured visitors, visitors who converted, and the rate with its 95% range;
+  - an interaction check, at least 100 visitors and 20 conversions per combination (otherwise "not enough reliable data", with what is missing);
+  - "affect each other" is reported only when the 95% range excludes zero and the size is at least 20% of the baseline rate.
+
+  The check is made once, when every combination first has enough data, and kept until either test's results restart. There is no combined winner.
+- **Assigned and measured visitors** are shown side by side in reports, with what the difference means. The results table names the count the rate uses ("visitors measured" or "visitors assigned").
+- Conversions now carry the visitor's per-browser hash (read-only; no new cookie), so reports can link conversions to the versions the visitor saw of other tests.
+
+### Changed
+- Page tests on a request whose header and footer only were changed by a site-wide test are no longer treated as taken over when stacking is allowed. A body takeover still always wins.
+- Ending a test in a split hands its share back as "not in any test". The other tests' visitors stay where they are.
+
 ## [0.5.15] - 2026-12-24
 
 ### Fixed

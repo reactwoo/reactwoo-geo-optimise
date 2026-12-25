@@ -20,7 +20,67 @@ class RWGO_Assignment {
 	 * @return array<string, string>
 	 */
 	public static function get_map() {
-		return self::read_map();
+		$map = self::read_map();
+		foreach ( array_keys( $map ) as $k ) {
+			if ( 0 === strpos( (string) $k, self::LAYER_PREFIX ) ) {
+				unset( $map[ $k ] );
+			}
+		}
+		return $map;
+	}
+
+	/**
+	 * Reserved map prefix for layer slots (RG-4). Experiment keys start
+	 * "rwgo_page_" or are site-wide keys, so they never use it.
+	 */
+	const LAYER_PREFIX = '_l_';
+
+	/**
+	 * Slots picked in this request, so they stay stable even if the cookie
+	 * could not be written (output already started).
+	 *
+	 * @var array<string, int>
+	 */
+	private static $request_slots = array();
+
+	/**
+	 * For tests: forget slots picked in this request.
+	 *
+	 * @return void
+	 */
+	public static function reset_request_slots() {
+		self::$request_slots = array();
+	}
+
+	/**
+	 * The visitor's stable slot (0-99) in a layer. With $assign, a slot is
+	 * picked once at random and kept in the assignment cookie; without it,
+	 * -1 is returned when the visitor has none (read-only checks).
+	 *
+	 * @param string $layer_id Layer id.
+	 * @param bool   $assign   Create one when missing.
+	 * @return int
+	 */
+	public static function layer_slot( $layer_id, $assign = true ) {
+		$key = self::LAYER_PREFIX . sanitize_key( (string) $layer_id );
+		if ( self::LAYER_PREFIX === $key ) {
+			return -1;
+		}
+		$map = self::read_map();
+		if ( isset( $map[ $key ] ) && preg_match( '/^\d{1,2}$/', (string) $map[ $key ] ) ) {
+			return (int) $map[ $key ];
+		}
+		if ( isset( self::$request_slots[ $key ] ) ) {
+			return self::$request_slots[ $key ];
+		}
+		if ( ! $assign ) {
+			return -1;
+		}
+		$slot                        = (int) wp_rand( 0, 99 );
+		self::$request_slots[ $key ] = $slot;
+		$map[ $key ]                 = (string) $slot;
+		self::persist( $map );
+		return $slot;
 	}
 
 	/**

@@ -270,12 +270,42 @@ $rwgo_hub_embed = ! empty( $rwgo_optimise_hub_embed );
 					<?php
 				endif;
 				?>
-				<?php if ( ! $assignment_only && ! empty( $variants_rows ) ) : ?>
+				<?php
+				// RG-4: assigned is not the same as measured. Show both, plainly.
+				if ( ! $assignment_only && ! empty( $variants_rows ) && class_exists( 'RWGO_Event_Store', false ) && '' !== $key ) :
+					$rwgo_measured = RWGO_Event_Store::count_exposures_by_variant( $key, true );
+					$rwgo_assigned = ( isset( $exp_dist[ $key ] ) && is_array( $exp_dist[ $key ] ) ) ? $exp_dist[ $key ] : array();
+					?>
+					<h3 class="rwgo-report-diagnostics-title"><?php esc_html_e( 'Assigned and measured visitors', 'reactwoo-geo-optimise' ); ?></h3>
+					<p class="description"><?php esc_html_e( 'Assigned visitors were picked for a version. Measured visitors actually saw that version, during the period whose results count. Only measured visitors are used for results. The numbers differ when visitors were picked but shown something else (for example while another test took over the page), or visited before results last restarted.', 'reactwoo-geo-optimise' ); ?></p>
+					<table class="widefat striped rwgo-table-comfortable rwgo-report-assigned-measured">
+						<thead>
+							<tr>
+								<th scope="col"><?php esc_html_e( 'Variant', 'reactwoo-geo-optimise' ); ?></th>
+								<th scope="col"><?php esc_html_e( 'Assigned (all time)', 'reactwoo-geo-optimise' ); ?></th>
+								<th scope="col"><?php esc_html_e( 'Measured (counted in results)', 'reactwoo-geo-optimise' ); ?></th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php foreach ( array_keys( $variants_rows ) as $rwgo_s ) : ?>
+							<tr>
+								<td><?php echo esc_html( $rwgo_variant_label( $cfg, (string) $rwgo_s ) ); ?></td>
+								<td><?php echo esc_html( number_format_i18n( (int) ( $rwgo_assigned[ $rwgo_s ] ?? 0 ) ) ); ?></td>
+								<td><?php echo esc_html( number_format_i18n( (int) ( $rwgo_measured[ $rwgo_s ] ?? 0 ) ) ); ?></td>
+							</tr>
+							<?php endforeach; ?>
+						</tbody>
+					</table>
+				<?php endif; ?>
+				<?php
+				$rwgo_by_exposure = 'exposures' === ( $analysis['denominator_source'] ?? '' );
+				if ( ! $assignment_only && ! empty( $variants_rows ) ) :
+					?>
 					<table class="widefat striped rwgo-table-comfortable">
 						<thead>
 							<tr>
 								<th><?php esc_html_e( 'Variant', 'reactwoo-geo-optimise' ); ?></th>
-								<th><?php esc_html_e( 'Assignments', 'reactwoo-geo-optimise' ); ?></th>
+								<th><?php echo esc_html( $rwgo_by_exposure ? __( 'Visitors measured', 'reactwoo-geo-optimise' ) : __( 'Visitors assigned', 'reactwoo-geo-optimise' ) ); ?></th>
 								<th><?php esc_html_e( 'Total conversions', 'reactwoo-geo-optimise' ); ?></th>
 								<th><?php esc_html_e( 'Conversion rate', 'reactwoo-geo-optimise' ); ?></th>
 							</tr>
@@ -284,13 +314,18 @@ $rwgo_hub_embed = ! empty( $rwgo_optimise_hub_embed );
 							<?php foreach ( $variants_rows as $slug => $vr ) : ?>
 								<tr>
 									<td><?php echo esc_html( $rwgo_variant_label( $cfg, (string) $slug ) ); ?></td>
-									<td><?php echo esc_html( (string) (int) ( $vr['assignments'] ?? 0 ) ); ?></td>
+									<td><?php echo esc_html( (string) (int) ( $rwgo_by_exposure ? ( $vr['exposures'] ?? 0 ) : ( $vr['assignments'] ?? 0 ) ) ); ?></td>
 									<td><?php echo esc_html( (string) (int) ( $vr['completions'] ?? 0 ) ); ?></td>
 									<td><?php echo esc_html( number_format_i18n( (float) ( $vr['rate'] ?? 0 ) * 100, 2 ) ); ?>%</td>
 								</tr>
 							<?php endforeach; ?>
 						</tbody>
 					</table>
+					<?php
+					if ( class_exists( 'RWGO_Stacking_Admin', false ) ) {
+						RWGO_Stacking_Admin::render_cross_tabs( $cfg );
+					}
+					?>
 					<?php if ( ! empty( $goal_breakdown ) ) : ?>
 						<h3 class="rwgo-report-breakdown-title"><?php esc_html_e( 'By success target', 'reactwoo-geo-optimise' ); ?></h3>
 						<p class="description"><?php esc_html_e( 'Configured measurement targets for this test (goal + handler). Counts update when clicks are stored — labels are for display only.', 'reactwoo-geo-optimise' ); ?></p>

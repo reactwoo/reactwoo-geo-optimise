@@ -95,6 +95,25 @@ class RWGO_Exposure {
 	 *
 	 * @return string
 	 */
+	/**
+	 * RG-4: the same per-browser hash as session_hash(), read-only: never
+	 * creates the visitor cookie. Conversions carry it so reports can link a
+	 * visitor's conversions to the versions they saw of other tests.
+	 *
+	 * @return string '' when the browser has no rwgo_vid.
+	 */
+	public static function existing_session_hash() {
+		$v = isset( $_COOKIE[ self::VISITOR_COOKIE ] ) && is_string( $_COOKIE[ self::VISITOR_COOKIE ] )
+			? preg_replace( '/[^a-f0-9]/', '', strtolower( (string) $_COOKIE[ self::VISITOR_COOKIE ] ) )
+			: '';
+		return 32 === strlen( (string) $v ) ? substr( hash( 'sha256', 'vid:' . $v ), 0, 32 ) : '';
+	}
+
+	/**
+	 * Per-browser hash for exposures (creates rwgo_vid when allowed).
+	 *
+	 * @return string
+	 */
 	public static function session_hash() {
 		// O1: dedupe per visitor. The assignment cookie holds only the
 		// experiment => arm map, which is the same for many visitors, so it

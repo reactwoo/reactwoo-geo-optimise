@@ -84,6 +84,15 @@ class RWGO_Sitewide {
 	private static $handled = false;
 
 	/**
+	 * RG-4: whether this request's page body was taken over (page map body
+	 * swap, variant-URL redirect or shared preview), as opposed to only the
+	 * header and footer.
+	 *
+	 * @var bool
+	 */
+	private static $body_handled = false;
+
+	/**
 	 * @var string
 	 */
 	private static $rendered_arm = '';
@@ -307,6 +316,69 @@ class RWGO_Sitewide {
 	 */
 	public static function request_handled() {
 		return self::$handled;
+	}
+
+	/**
+	 * RG-4: true when the site-wide test changed this request's page body.
+	 *
+	 * @return bool
+	 */
+	public static function request_body_handled() {
+		return self::$handled && self::$body_handled;
+	}
+
+	/**
+	 * RG-4: whether a page test on this request must stand aside for the
+	 * site-wide test. Body takeovers always win. A header/footer-only split
+	 * lets page tests run alongside it when stacking is allowed.
+	 *
+	 * @return bool
+	 */
+	public static function request_suppresses_page_tests() {
+		if ( ! self::$handled ) {
+			return false;
+		}
+		return self::$body_handled || ! ( class_exists( 'RWGO_Stacking', false ) && RWGO_Stacking::stacking_allowed() );
+	}
+
+	/**
+	 * RG-4: the same decision for a page outside its own request (cached-page
+	 * exposure reports, conversion attribution).
+	 *
+	 * @param int $page_id Page.
+	 * @return bool
+	 */
+	public static function would_suppress_page_test( $page_id ) {
+		$page_id = (int) $page_id;
+		$cfg     = self::active_config();
+		if ( null === $cfg || $page_id <= 0 ) {
+			return false;
+		}
+		if ( null !== self::row_for_variant_page( $cfg, $page_id ) || null !== self::row_for_source_page( $cfg, $page_id ) ) {
+			return true;
+		}
+		if ( self::current_variant_theme_locked( $page_id ) || ! self::theme_split_active( $cfg ) ) {
+			return false;
+		}
+		return ! ( class_exists( 'RWGO_Stacking', false ) && RWGO_Stacking::stacking_allowed() );
+	}
+
+	/**
+	 * RG-4: what a site-wide config changes, for conflict detection.
+	 *
+	 * @param array<string, mixed> $cfg Config.
+	 * @return array{header_footer:bool, pages:list<int>}
+	 */
+	public static function surfaces( array $cfg ) {
+		$pages = array();
+		foreach ( self::page_map( $cfg ) as $row ) {
+			$pages[] = (int) $row['source_page_id'];
+			$pages[] = (int) $row['variant_page_id'];
+		}
+		return array(
+			'header_footer' => self::theme_ids_configured( $cfg ),
+			'pages'         => array_values( array_unique( $pages ) ),
+		);
 	}
 
 	/**
@@ -716,7 +788,8 @@ class RWGO_Sitewide {
 			self::send_uncacheable();
 			RWGO_Theme_Context::set_preview( true );
 			if ( $shareable && '' === $signed ) {
-				self::$handled = true;
+				self::$handled      = true;
+				self::$body_handled = true;
 			}
 			if ( ! headers_sent() ) {
 				header( 'X-RWGO-Preview: 1' );
@@ -750,7 +823,8 @@ class RWGO_Sitewide {
 			$arm   = $fixed['arm'];
 		}
 		self::send_uncacheable();
-		self::$handled = true;
+		self::$handled      = true;
+		self::$body_handled = true;
 		if ( ! headers_sent() ) {
 			header( 'X-RWGO-Arm: ' . $arm );
 			header( 'X-RWGO-Sitewide-Redirect: original' );
@@ -792,6 +866,7 @@ class RWGO_Sitewide {
 			return;
 		}
 		self::$handled              = true;
+		self::$body_handled         = null !== $row;
 		self::$original_page_id     = $pid;
 		self::$source_post_content  = self::post_content_for( $pid );
 		self::$variant_post_content = '';
@@ -1300,6 +1375,19 @@ class RWGO_Sitewide {
 		$blocking = self::validate_admin_config( $cfg );
 		if ( ! empty( $blocking ) ) {
 			self::reject_save( $blocking );
+		}
+		// RG-4: a running site-wide test must not take over a page another
+		// running test uses (or run beside a second site-wide test).
+		if ( class_exists( 'RWGO_Stacking_Admin', false ) && class_exists( 'RWGO_Theme_Context', false ) && RWGO_Theme_Context::experiment_serves_arms( isset( $cfg['status'] ) ? (string) $cfg['status'] : '' ) ) {
+			$stack = array();
+			foreach ( RWGO_Stacking_Admin::guard( $cfg ) as $row ) {
+				if ( RWGO_Stacking::BLOCK === $row['severity'] ) {
+					$stack[] = array( 'code' => 'rwgo_' . $row['code'], 'post_id' => 0, 'detail' => '', 'message' => $row['message'] );
+				}
+			}
+			if ( array() !== $stack ) {
+				self::reject_save( $stack );
+			}
 		}
 		if ( class_exists( 'RWGO_Theme_Context', false ) && isset( $cfg['template_map'] ) ) {
 			$cfg['template_map'] = RWGO_Theme_Context::normalize_template_map( $cfg['template_map'] );

@@ -36,6 +36,10 @@ class RWGO_Event_Payload {
 			'source'            => 'geo_optimise',
 			'timestamp_utc'     => gmdate( 'c' ),
 		);
+		if ( ! isset( $parts['session_hash'] ) && class_exists( 'RWGO_Exposure', false ) ) {
+			// RG-4: link conversions to the visitor (read-only, no new cookie).
+			$parts['session_hash'] = RWGO_Exposure::existing_session_hash();
+		}
 		$payload = array_merge( $defaults, $parts );
 		if ( isset( $payload['element_key'] ) && class_exists( 'RWGO_Element_Key', false ) ) {
 			$payload['element_key'] = RWGO_Element_Key::sanitize( (string) $payload['element_key'] );
