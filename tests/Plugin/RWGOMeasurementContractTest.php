@@ -268,6 +268,31 @@ class RWGOMeasurementContractTest extends PHPUnit\Framework\TestCase {
 		$this->assertStringNotContainsString( 'vid:', RWGO_Exposure::visitor_id() );
 	}
 
+
+	public function test_o1_restart_targets_page_tests_with_history_only(): void {
+		$experiments = array(
+			array( 'id' => 1, 'key' => 'exp_with_data', 'sitewide' => false ),
+			array( 'id' => 2, 'key' => 'exp_no_data', 'sitewide' => false ),
+			array( 'id' => 3, 'key' => 'sw_test', 'sitewide' => true ),
+		);
+		$windows     = array(
+			'exp_with_data' => array( 'first' => '2026-10-01 00:00:00', 'last' => '2026-12-20 00:00:00' ),
+			'sw_test'       => array( 'first' => '2026-11-01 00:00:00', 'last' => '2026-12-20 00:00:00' ),
+		);
+		$this->assertSame( array( 1 ), RWGO_Measurement_Epochs::o1_targets( $experiments, $windows ) );
+	}
+
+	public function test_o1_restart_state_counts_from_the_restart_and_explains_why(): void {
+		$meta  = array( 'status' => 'valid', 'reason' => 'exposure_undercount', 'epoch' => 2, 'epoch_start' => '2026-12-25 06:00:00', 'valid_since' => '2026-12-25 06:00:00', 'unreliable' => array() );
+		$state = RWGO_Measurement_Epochs::state( true, $meta, true );
+		$this->assertSame( 2, $state['epoch'] );
+		$this->assertSame( '2026-12-25 06:00:00', $state['valid_since'] );
+		$this->assertStringContainsString( 'too low', $state['notice'] );
+		$this->assertStringContainsString( '2026-12-25', $state['notice'] );
+		$this->store( 'exp_o1', $meta );
+		$this->assertSame( ' AND created_at_gmt >= %s', RWGO_Measurement_Epochs::exclusion_sql( 'exp_o1' )['sql'] );
+		$this->assertTrue( RWGO_Measurement_Epochs::has_unreliable( 'exp_o1' ), 'winners use valid-period counts only' );
+	}
 }
 
 /**

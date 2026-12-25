@@ -64,10 +64,57 @@ final class RWGO_Measurement_Epochs {
 	 * @return void
 	 */
 	public static function maybe_assess() {
-		if ( self::is_assessed() ) {
+		if ( ! self::is_assessed() ) {
+			self::assess_all( gmdate( 'Y-m-d H:i:s' ) );
+		}
+		self::maybe_restart_for_undercount();
+	}
+
+	/** One-off O1 restart record. */
+	const O1_OPTION = 'rwgo_o1_epoch_restart';
+
+	/**
+	 * O1: exposures recorded before 0.5.15 were de-duplicated on a value
+	 * shared by many visitors, so they are too low and conversion rates too
+	 * high. Once per site, start a new epoch for every page test that has
+	 * history. Earlier data is kept but no longer counts.
+	 *
+	 * @return void
+	 */
+	public static function maybe_restart_for_undercount() {
+		if ( false !== get_option( self::O1_OPTION, false ) ) {
 			return;
 		}
-		self::assess_all( gmdate( 'Y-m-d H:i:s' ) );
+		$now = gmdate( 'Y-m-d H:i:s' );
+		$ids = self::o1_targets( self::experiments(), self::event_windows() );
+		foreach ( $ids as $id ) {
+			self::start_new_epoch( $id, 'exposure_undercount', $now );
+		}
+		update_option(
+			self::O1_OPTION,
+			array(
+				'restarted_at' => $now,
+				'experiments'  => count( $ids ),
+			),
+			false
+		);
+	}
+
+	/**
+	 * Page tests (not site-wide) that have recorded events.
+	 *
+	 * @param list<array{id:int, key:string, sitewide:bool}> $experiments Experiments.
+	 * @param array<string, mixed>                           $windows     Event windows by key.
+	 * @return list<int>
+	 */
+	public static function o1_targets( array $experiments, array $windows ) {
+		$ids = array();
+		foreach ( $experiments as $row ) {
+			if ( empty( $row['sitewide'] ) && isset( $windows[ $row['key'] ] ) ) {
+				$ids[] = (int) $row['id'];
+			}
+		}
+		return $ids;
 	}
 
 	/**
@@ -353,6 +400,10 @@ final class RWGO_Measurement_Epochs {
 	 * @return string
 	 */
 	private static function notice_for( array $state ) {
+		if ( 'exposure_undercount' === $state['reason'] && empty( $state['fail_closed'] ) ) {
+			/* translators: %s: date (UTC). */
+			return sprintf( __( 'Visitor counts recorded before %s were too low, which made conversion rates look higher than they were. Results are counted from that date. Earlier data is kept but not used to pick a winner.', 'reactwoo-geo-optimise' ), substr( (string) $state['valid_since'], 0, 10 ) );
+		}
 		switch ( $state['status'] ) {
 			case 'partial':
 				return __( 'Some earlier results for this test were measured while a site-wide test was running, which could switch this test off without the report knowing. Those periods are kept but left out of the winner calculation.', 'reactwoo-geo-optimise' );
