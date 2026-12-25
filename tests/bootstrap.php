@@ -78,6 +78,11 @@ foreach ( array( 'MINUTE_IN_SECONDS' => 60, 'HOUR_IN_SECONDS' => 3600, 'DAY_IN_S
 		define( $rwgo_c, $rwgo_v );
 	}
 }
+foreach ( array( 'COOKIEPATH' => '/', 'SITECOOKIEPATH' => '/', 'COOKIE_DOMAIN' => '' ) as $rwgo_c => $rwgo_v ) {
+	if ( ! defined( $rwgo_c ) ) {
+		define( $rwgo_c, $rwgo_v );
+	}
+}
 unset( $rwgo_c, $rwgo_v );
 
 if ( ! function_exists( 'is_ssl' ) ) {
