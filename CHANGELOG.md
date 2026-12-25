@@ -139,6 +139,9 @@ Staging upload only. Not tagged and not published to the ReactWoo update catalog
 
 ## [0.5.14] - 2026-12-24
 
+### Security
+- Updates from ReactWoo are checked against the SHA-256 checksum published with the release before they are installed. A tampered download, a malformed checksum or a missing checksum stops the update, and the downloaded file is deleted. WordPress.org updates are not affected. (Decisions 417b, 420a; PR #20.)
+
 ### Changed
 - Updates delivered by ReactWoo now show the same details as a WordPress.org update. The publish workflow sends the release's compatible WordPress versions ("Requires at least" and "Tested up to"), the changelog, and the icon and banner images that exist in the repository. The update row and the "View details" window show them. Missing images are left out rather than published as broken links. (PR #17, Decision 415a.)
 - The minimum PHP version (already published from the plugin header, or the readme when the header has none) now reaches WordPress's update row through Geo Core 1.9.37, so WordPress disables "Update now" and auto-updates on sites whose PHP is too old.

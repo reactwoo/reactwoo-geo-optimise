@@ -26,6 +26,7 @@ See Geo Core `docs/phases/phase-6.md` for the author checklist, `docs/MERGE-GEO-
 == Changelog ==
 
 = 0.5.14 =
+* **Security:** updates are checked against their published SHA-256 checksum before installing; a mismatch or missing checksum stops the update.
 * **Update details for ReactWoo-hosted updates.** The update row and "View details" now show the release's compatible WordPress and PHP versions, the changelog, and the plugin's icon and banner where they exist, the same as a WordPress.org update. With Geo Core 1.9.37, WordPress will not offer the update on a site whose PHP is too old.
 * **Requires PHP 8.1**, matching Geo Core, which this plugin needs.
 
