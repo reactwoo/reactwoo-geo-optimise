@@ -1,2 +1,6 @@
 *.zip
 .phpunit.result.cache
+
+# Python bytecode (D14)
+__pycache__/
+*.pyc
