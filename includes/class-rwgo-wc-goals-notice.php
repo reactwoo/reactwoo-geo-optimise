@@ -31,7 +31,13 @@ final class RWGO_WC_Goals_Notice {
 	public static function init() {
 		add_action( 'admin_init', array( __CLASS__, 'on_admin_init' ) );
 		add_action( 'admin_notices', array( __CLASS__, 'render' ) );
+		// N21-1: Geo Core's app shell removes admin_notices on its screens and
+		// prints its own notice area instead.
+		add_action( 'rwgc_platform_admin_notices', array( __CLASS__, 'render' ) );
 	}
+
+	/** @var bool Rendered on this page already. */
+	private static $rendered = false;
 
 	/**
 	 * Record the first run of the fixed version; handle dismissal.
@@ -89,7 +95,7 @@ final class RWGO_WC_Goals_Notice {
 	 * @return void
 	 */
 	public static function render() {
-		if ( ! current_user_can( 'manage_options' ) || get_option( self::DISMISSED_OPTION, 0 ) ) {
+		if ( self::$rendered || ! current_user_can( 'manage_options' ) || get_option( self::DISMISSED_OPTION, 0 ) ) {
 			return;
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -115,7 +121,8 @@ final class RWGO_WC_Goals_Notice {
 		if ( array() === $affected ) {
 			return;
 		}
-		$dismiss = wp_nonce_url( add_query_arg( 'rwgo_dismiss_wc_goals_notice', '1' ), 'rwgo_dismiss_wc_goals_notice' );
+		self::$rendered = true;
+		$dismiss        = wp_nonce_url( add_query_arg( 'rwgo_dismiss_wc_goals_notice', '1' ), 'rwgo_dismiss_wc_goals_notice' );
 		echo '<div class="notice notice-warning"><p><strong>' . esc_html__( 'Please review these promoted tests', 'reactwoo-geo-optimise' ) . '</strong></p><p>';
 		echo esc_html__( 'Before version 0.5.15, add to cart, begin checkout and purchase goals were not recorded. These tests were promoted while they had one of those goals, so the winner was chosen without it. Check that each result still makes sense, and run the test again if needed.', 'reactwoo-geo-optimise' );
 		echo '</p><ul style="list-style:disc;margin-left:1.5em">';
