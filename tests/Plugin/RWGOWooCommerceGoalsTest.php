@@ -74,6 +74,7 @@ class RWGOWooCommerceGoalsTest extends PHPUnit\Framework\TestCase {
 				array( 'hook' => 'woocommerce_init', 'priority' => 10 ),
 				array( 'hook' => 'woocommerce_add_to_cart', 'priority' => 25 ),
 				array( 'hook' => 'woocommerce_before_checkout_form', 'priority' => 5 ),
+				array( 'hook' => 'template_redirect', 'priority' => 20 ),
 				array( 'hook' => 'woocommerce_thankyou', 'priority' => 25 ),
 			),
 			RWGO_WooCommerce_Goals::registered_hooks(),

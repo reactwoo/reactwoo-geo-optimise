@@ -75,7 +75,16 @@ class RW_Test_Order {
 }
 $GLOBALS['wc_session'] = new RW_Test_Session();
 $GLOBALS['orders']     = array();
-function WC() { return (object) array( 'session' => $GLOBALS['wc_session'] ); }
+class RW_Test_Cart {
+	public $items = 1;
+	public function is_empty() { return 0 === $this->items; }
+}
+$GLOBALS['wc_cart']      = new RW_Test_Cart();
+$GLOBALS['is_checkout']  = false;
+$GLOBALS['wc_endpoint']  = '';
+function WC() { return (object) array( 'session' => $GLOBALS['wc_session'], 'cart' => $GLOBALS['wc_cart'] ); }
+function is_checkout() { return $GLOBALS['is_checkout']; }
+function is_wc_endpoint_url( $e = '' ) { return '' !== $GLOBALS['wc_endpoint'] && ( '' === $e || $e === $GLOBALS['wc_endpoint'] ); }
 function wc_get_order( $id ) { return $GLOBALS['orders'][ $id ] ?? false; }
 
 // Plugin collaborators.
@@ -200,6 +209,62 @@ visitor( 'control', true, $set_record );
 run_all_events( 1006 );
 $g = by_goal();
 check( 'control delivered: events recorded for control', 1 === $g['purchase'] && array( 'control' ) === array_values( array_unique( array_column( $GLOBALS['fired'], 'variant_id' ) ) ) );
+
+// 7. WC21-7: Checkout block (no woocommerce_before_checkout_form): begin
+// checkout counted when the checkout page is served, once per session, and
+// not on order-received / order-pay or with an empty cart.
+visitor( 'var_b', true, $set_record );
+$GLOBALS['is_checkout'] = true;
+RWGO_WooCommerce_Goals::on_checkout_page();
+RWGO_WooCommerce_Goals::on_checkout_page();
+check( 'block checkout: begin checkout recorded from the page alone, once', 1 === by_goal()['begin_checkout'] );
+RWGO_WooCommerce_Goals::on_before_checkout(); // Classic hook too, same request.
+check( 'block + classic hooks in one session: still once', 1 === by_goal()['begin_checkout'] );
+visitor( 'var_b', true, $set_record );
+$GLOBALS['wc_endpoint'] = 'order-received';
+RWGO_WooCommerce_Goals::on_checkout_page();
+$GLOBALS['wc_endpoint'] = 'order-pay';
+RWGO_WooCommerce_Goals::on_checkout_page();
+$GLOBALS['wc_endpoint']    = '';
+$GLOBALS['wc_cart']->items = 0;
+RWGO_WooCommerce_Goals::on_checkout_page();
+$GLOBALS['wc_cart']->items = 1;
+$GLOBALS['is_checkout']    = false;
+RWGO_WooCommerce_Goals::on_checkout_page();
+check( 'block checkout: not on endpoints, empty cart or other pages', array() === $GLOBALS['fired'] );
+
+// 8. WC21-8: a refused attempt (consent denied) does not set the markers,
+// so the same session / order counts once consent is given.
+visitor( 'var_b', true, $set_record );
+$GLOBALS['rwga_test_filters']['rwgo_measurement_allowed'] = array( function () { return false; } );
+RWGO_WooCommerce_Goals::on_before_checkout();
+$GLOBALS['orders'][1008] = new RW_Test_Order( array( 10 ) );
+RWGO_WooCommerce_Goals::on_thankyou( 1008 );
+check( 'refused: no session marker', array() === ( $GLOBALS['wc_session']->data['rwgo_begin_checkout_fired'] ?? array() ) );
+check( 'refused: no order marker and no order save', ! isset( $GLOBALS['orders'][1008]->meta['_rwgo_purchase_goals_fired'] ) && 0 === $GLOBALS['orders'][1008]->saves );
+unset( $GLOBALS['rwga_test_filters']['rwgo_measurement_allowed'] );
+RWGO_WooCommerce_Goals::on_before_checkout();
+RWGO_WooCommerce_Goals::on_thankyou( 1008 );
+$g = by_goal();
+check( 'allowed later: begin checkout and purchase counted once', 1 === $g['begin_checkout'] && 1 === $g['purchase'] );
+
+// 9. E21-1: the exposure id changes with the measurement epoch (and keeps
+// the pre-0.5.15 id for epoch 1).
+$legacy = 'exp_' . substr( hash( 'sha256', 'k|var_b|vid:abc|' . gmdate( 'Y-m-d' ) ), 0, 48 );
+check( 'exposure id: epoch 1 unchanged from 0.5.14', $legacy === RWGO_Exposure::instance_id( 'k', 'var_b', 'vid:abc' ) && $legacy === RWGO_Exposure::instance_id( 'k', 'var_b', 'vid:abc', 1 ) );
+check( 'exposure id: new epoch, new exposure the same day', RWGO_Exposure::instance_id( 'k', 'var_b', 'vid:abc', 2 ) !== $legacy && RWGO_Exposure::instance_id( 'k', 'var_b', 'vid:abc', 2 ) !== RWGO_Exposure::instance_id( 'k', 'var_b', 'vid:abc', 3 ) );
+
+// 10. E21-1 end to end: a same-day epoch restart gives the re-delivered
+// visitor a new exposure id (so the store's dedupe no longer drops it).
+$_COOKIE = array( 'rwgo_vid' => str_repeat( 'a', 32 ) );
+RWGO_Measurement_Epochs::reset_cache();
+$set_record( array( 'status' => 'valid', 'epoch' => 1 ) );
+$first = RWGO_Exposure::record( $GLOBALS['cfg'], 'var_b', 10, 11, 500 );
+RWGO_Measurement_Epochs::reset_cache();
+$set_record( array( 'status' => 'valid', 'epoch' => 2, 'epoch_start' => gmdate( 'Y-m-d 00:00:00' ), 'valid_since' => gmdate( 'Y-m-d 00:00:00' ) ) );
+$second = RWGO_Exposure::record( $GLOBALS['cfg'], 'var_b', 10, 11, 500 );
+check( 'exposure recorded in both epochs', is_array( $first ) && is_array( $second ) );
+check( 'restart: a different exposure id the same day', is_array( $first ) && is_array( $second ) && $first['event_instance_id'] !== $second['event_instance_id'] );
 
 echo "\n{$GLOBALS['passed']} passed, {$GLOBALS['failed']} failed\n";
 exit( $GLOBALS['failed'] > 0 ? 1 : 0 );

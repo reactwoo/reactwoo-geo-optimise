@@ -44,7 +44,10 @@ class RWGO_Exposure {
 		if ( '' === $session_hash ) {
 			return null;
 		}
-		$instance_id  = self::instance_id( $experiment_key, $variant_slug, $session_hash );
+		// E21-1: one exposure per visitor, arm, day *and* measurement epoch, so a
+		// visitor re-delivered after a same-day restart is counted again.
+		$epoch        = class_exists( 'RWGO_Measurement_Epochs', false ) ? RWGO_Measurement_Epochs::current_epoch( $experiment_key ) : 1;
+		$instance_id  = self::instance_id( $experiment_key, $variant_slug, $session_hash, $epoch );
 
 		if ( class_exists( 'RWGO_Event_Store', false ) && RWGO_Event_Store::has_event_instance_id( $instance_id ) ) {
 			return null;
@@ -141,10 +144,13 @@ class RWGO_Exposure {
 	 * @param string $experiment_key Key.
 	 * @param string $variant_slug   Variant.
 	 * @param string $session_hash   Session hash.
+	 * @param int    $epoch          Measurement epoch (1 keeps the pre-0.5.15 id,
+	 *                               so an upgrade mid-day does not double count).
 	 * @return string
 	 */
-	public static function instance_id( $experiment_key, $variant_slug, $session_hash ) {
-		$digest = hash( 'sha256', $experiment_key . '|' . $variant_slug . '|' . $session_hash . '|' . gmdate( 'Y-m-d' ) );
+	public static function instance_id( $experiment_key, $variant_slug, $session_hash, $epoch = 1 ) {
+		$epoch  = max( 1, (int) $epoch );
+		$digest = hash( 'sha256', $experiment_key . '|' . $variant_slug . '|' . $session_hash . '|' . gmdate( 'Y-m-d' ) . ( $epoch > 1 ? '|e' . $epoch : '' ) );
 		return 'exp_' . substr( $digest, 0, 48 );
 	}
 }

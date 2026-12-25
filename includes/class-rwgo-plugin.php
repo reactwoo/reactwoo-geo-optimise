@@ -83,6 +83,7 @@ class RWGO_Plugin {
 		require_once RWGO_PATH . 'includes/class-rwgo-db-schema.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-redirect-store.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-promotion-log.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-wc-goals-notice.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-promotion-slug-scaffold.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-promotion-service.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-promotion-automation.php';
@@ -177,6 +178,9 @@ class RWGO_Plugin {
 		// server-side WooCommerce goals were never hooked). Register directly;
 		// the hooks attach on woocommerce_init and do nothing without WooCommerce.
 		RWGO_WooCommerce_Goals::register();
+		if ( is_admin() ) {
+			RWGO_WC_Goals_Notice::init(); // WC21-6: review promotions decided without WooCommerce goals.
+		}
 
 		add_action( 'init', array( __CLASS__, 'register_satellite_updater' ), 1 );
 

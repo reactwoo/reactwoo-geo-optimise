@@ -90,6 +90,10 @@ class RWGO_WooCommerce_Goals {
 		self::$initialised = true;
 		self::hook( 'woocommerce_add_to_cart', array( __CLASS__, 'on_add_to_cart' ), 25, 6 );
 		self::hook( 'woocommerce_before_checkout_form', array( __CLASS__, 'on_before_checkout' ), 5, 1 );
+		// WC21-7: the Checkout block never fires woocommerce_before_checkout_form.
+		// Count begin checkout when the checkout page itself is served (classic
+		// or block); the once-per-session marker prevents double counting.
+		self::hook( 'template_redirect', array( __CLASS__, 'on_checkout_page' ), 20, 0 );
 		self::hook( 'woocommerce_thankyou', array( __CLASS__, 'on_thankyou' ), 25, 1 );
 	}
 
@@ -163,6 +167,26 @@ class RWGO_WooCommerce_Goals {
 	}
 
 	/**
+	 * template_redirect: the checkout page (classic or Checkout block) is
+	 * about to render with something in the cart. Not the order-received or
+	 * order-pay endpoints.
+	 *
+	 * @return void
+	 */
+	public static function on_checkout_page() {
+		if ( ! function_exists( 'is_checkout' ) || ! is_checkout() ) {
+			return;
+		}
+		if ( function_exists( 'is_wc_endpoint_url' ) && ( is_wc_endpoint_url( 'order-received' ) || is_wc_endpoint_url( 'order-pay' ) ) ) {
+			return;
+		}
+		if ( ! function_exists( 'WC' ) || ! isset( WC()->cart ) || ! is_object( WC()->cart ) || ( method_exists( WC()->cart, 'is_empty' ) && WC()->cart->is_empty() ) ) {
+			return;
+		}
+		self::on_before_checkout();
+	}
+
+	/**
 	 * @return void
 	 */
 	public static function on_before_checkout() {
@@ -209,8 +233,11 @@ class RWGO_WooCommerce_Goals {
 			}
 			$ctx = (int) ( $cfg['source_page_id'] ?? 0 );
 			$vp  = (int) RWGO_Experiment_Service::page_id_for_variant( $cfg, $variant_id, $post->ID );
-			self::emit( (int) $post->ID, $cfg, $goal_handler['goal'], $goal_handler['handler'], $variant_id, $ctx, $vp > 0 ? $vp : $ctx );
-			$fired[] = $key;
+			// WC21-8: mark only when the event was actually recorded, so a
+			// refused attempt never blocks a later, legitimate one.
+			if ( self::emit( (int) $post->ID, $cfg, $goal_handler['goal'], $goal_handler['handler'], $variant_id, $ctx, $vp > 0 ? $vp : $ctx ) ) {
+				$fired[] = $key;
+			}
 		}
 		WC()->session->set( 'rwgo_begin_checkout_fired', $fired );
 	}
@@ -235,7 +262,8 @@ class RWGO_WooCommerce_Goals {
 		if ( ! is_array( $done ) ) {
 			$done = array();
 		}
-		$map = RWGO_Assignment::get_map();
+		$before = $done;
+		$map    = RWGO_Assignment::get_map();
 
 		$product_ids = array();
 		foreach ( $order->get_items() as $item ) {
@@ -276,8 +304,8 @@ class RWGO_WooCommerce_Goals {
 				if ( null === $goal_handler ) {
 					continue;
 				}
-				$ctx = (int) ( $cfg['source_page_id'] ?? 0 );
-				self::emit(
+				$ctx      = (int) ( $cfg['source_page_id'] ?? 0 );
+				$recorded = self::emit(
 					(int) $post->ID,
 					$cfg,
 					$goal_handler['goal'],
@@ -291,11 +319,15 @@ class RWGO_WooCommerce_Goals {
 						),
 					)
 				);
-				$done[] = $key;
+				if ( $recorded ) {
+					$done[] = $key; // WC21-8.
+				}
 			}
 		}
-		$order->update_meta_data( '_rwgo_purchase_goals_fired', $done );
-		$order->save();
+		if ( $done !== $before ) {
+			$order->update_meta_data( '_rwgo_purchase_goals_fired', $done );
+			$order->save();
+		}
 	}
 
 	/**
@@ -403,16 +435,16 @@ class RWGO_WooCommerce_Goals {
 	 * @param int                  $page_context_id    Source / context page.
 	 * @param int                  $page_variant_post_id Variant page or product.
 	 * @param array<string, mixed> $extra              Merged into payload parts.
-	 * @return void
+	 * @return bool Whether the event was recorded (handed to the store).
 	 */
 	private static function emit( $experiment_post_id, array $cfg, array $goal, array $handler, $variant_id, $page_context_id, $page_variant_post_id, array $extra = array() ) {
 		if ( ! class_exists( 'RWGO_Event_Payload', false ) ) {
-			return;
+			return false;
 		}
 		// D1 / P21-1: credit only the arm this browser was shown, and never
 		// while a site-wide test is switching this page test off.
 		if ( ! self::attributable( $cfg, (string) $variant_id ) ) {
-			return;
+			return false;
 		}
 		$label = '';
 		foreach ( isset( $cfg['variants'] ) && is_array( $cfg['variants'] ) ? $cfg['variants'] : array() as $row ) {
@@ -447,6 +479,10 @@ class RWGO_WooCommerce_Goals {
 		 * @param array<string, mixed> $cfg     Experiment config.
 		 */
 		$payload = apply_filters( 'rwgo_woocommerce_goal_payload', $payload, $cfg );
+		if ( ! is_array( $payload ) || array() === $payload ) {
+			return false;
+		}
 		do_action( 'rwgo_goal_fired', $payload );
+		return true;
 	}
 }
