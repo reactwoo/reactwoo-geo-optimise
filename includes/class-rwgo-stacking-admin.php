@@ -169,9 +169,21 @@ final class RWGO_Stacking_Admin {
 			}
 			echo '</ul>';
 		}
-		$layer = isset( $cfg['layer'] ) ? RWGO_Layers::get( (string) $cfg['layer'] ) : null;
+		$layer   = isset( $cfg['layer'] ) ? RWGO_Layers::get( (string) $cfg['layer'] ) : null;
+		$post_id = class_exists( 'RWGO_Experiment_Repository', false ) ? RWGO_Experiment_Repository::find_by_experiment_key( (string) ( $cfg['experiment_key'] ?? '' ) ) : null;
+		$split   = $post_id instanceof \WP_Post ? admin_url( 'admin.php?page=' . self::PAGE . '&rwgo_experiment_id=' . (int) $post_id->ID ) : '';
 		if ( null !== $layer ) {
 			self::render_split_summary( $layer );
+			if ( '' !== $split && RWGO_Stacking::stacking_allowed() ) {
+				echo '<p><a class="button" href="' . esc_url( $split ) . '">' . esc_html__( 'Change the split', 'reactwoo-geo-optimise' ) . '</a> <span class="description">' . esc_html__( 'Changing it restarts results for the tests on this page.', 'reactwoo-geo-optimise' ) . '</span></p>';
+			}
+		} elseif ( '' !== $split && RWGO_Stacking::stacking_allowed() ) {
+			foreach ( $rows as $r ) {
+				if ( in_array( $r['code'], array( 'same_page_needs_layer', 'layer_unallocated' ), true ) ) {
+					echo '<p><a class="button button-primary" href="' . esc_url( $split ) . '">' . esc_html__( 'Split visitors between these tests', 'reactwoo-geo-optimise' ) . '</a></p>';
+					break;
+				}
+			}
 		}
 		echo '</div>';
 	}
@@ -431,15 +443,15 @@ final class RWGO_Stacking_Admin {
 		$at = substr( (string) $res['checkpoint_at'], 0, 10 );
 		switch ( $verdict['status'] ) {
 			case 'interaction':
-				$msg = __( 'These tests affect each other. This page change works differently depending on which header and footer the visitor saw, so read this test\'s result with that in mind, and consider waiting for the site-wide test to finish before promoting a winner.', 'reactwoo-geo-optimise' );
+				$msg = __( 'The data suggests these tests interact: the difference this page change made was not the same for visitors who saw each header and footer version. The gap is larger than the practical threshold (20% of the baseline rate) and its 95% range does not include zero. Read this test\'s result with that in mind; it may be safer to wait for the site-wide test to finish before promoting a winner.', 'reactwoo-geo-optimise' );
 				$cls = 'notice-warning';
 				break;
 			case 'small_interaction':
-				$msg = __( 'The tests differ slightly in how they combine, but by too little to matter in practice. Each result can be read on its own.', 'reactwoo-geo-optimise' );
+				$msg = __( 'There is a measurable but small difference in how the two tests combine, below the practical threshold. Each result can reasonably be read on its own.', 'reactwoo-geo-optimise' );
 				$cls = 'notice-info';
 				break;
 			default:
-				$msg = __( 'No clear sign that these tests affect each other. Each result can be read on its own.', 'reactwoo-geo-optimise' );
+				$msg = __( 'The data shows no clear sign that these tests interact; this does not prove they don\'t. Each result can reasonably be read on its own.', 'reactwoo-geo-optimise' );
 				$cls = 'notice-info';
 		}
 		echo '<div class="notice inline ' . esc_attr( $cls ) . '"><p>' . esc_html( $msg ) . ' ';

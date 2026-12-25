@@ -1,6 +1,6 @@
 # RG-4: Geo Optimise 0.6.0, implementation notes
 
-- **Branch:** `feat/rg-4-stacked-tests`, built on PR #21 (0.5.15 measurement integrity), which it reuses.
+- **Branch:** `feat/rg-4-stacked-tests`, rebased on PR #21 at `79ad54f` (0.5.15 with the P21-3, S21-4 and WC21-6 fixes), which it reuses. Tests without a reliable measurement record (S21-4) show "not enough reliable data" in the cross-tab, and WooCommerce conversions (WC21-6) carry the per-browser hash, so they join correctly.
 - **Spec:** `docs/RG-4-STACKED-AND-SITEWIDE-TESTS-PLAN.md`, PR #19, with ChatGPT's product decisions as approved.
 - **Out of scope:** sequential tests, multi-page funnels and a combined winner.
 
