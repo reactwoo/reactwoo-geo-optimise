@@ -5,6 +5,54 @@ All notable changes to **reactwoo-geo-optimise** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.5.15] - 2026-12-24
+
+### Fixed
+- **WooCommerce conversions were never recorded (since 0.2.0, WC21-6).** The add-to-cart, begin-checkout and purchase goals were registered from inside the hook that was already running, so WordPress never called them. They are now registered directly, exactly once. A server-side conversion is credited only for a real delivery in the current measurement epoch, with measurement consent and no site-wide suppression. Duplicates are prevented: once per session for checkout, once per order for purchase. Earlier results lacked these conversions entirely; they are excluded by the 0.5.15 restart. Begin checkout is also counted on the WooCommerce **Checkout block**, which never fires the classic hook (WC21-7). The session and order markers are set only when the conversion was recorded, so a refused attempt no longer blocks a later legitimate one (WC21-8). Promotions of tests that had WooCommerce goals should be reviewed, and an admin notice now lists them. See `docs/WC21-6-WOOCOMMERCE-GOALS-IMPACT.md`.
+- **Same-day restarts under-counted exposures (E21-1).** An exposure's de-duplication id now includes the measurement epoch, so a visitor re-delivered after a restart on the same day is counted again. Epoch 1 keeps the previous id, so the upgrade itself doesn't double count.
+- **Tests without a measurement record no longer count as reliable (S21-4).** A test with no integrity record now fails closed even on a site that was assessed: no results, no winner, no automatic promotion, and `eligible: false` with no aggregates for Decision Cloud. Records are created explicitly:
+  - valid from the assessment when all of a test's data is newer;
+  - otherwise a restart from now;
+  - new tests get one when they are created.
+- **Measurement integrity (D1, all plans).** Page tests were measured by assignment instead of by what visitors saw. While a site-wide test with a header or footer split was active, every page test was switched off, yet each still recorded exposure and conversions for the visitor's assigned arm, including variant B, though the visitor saw control. The same happened on pages in a site-wide test's page map. Now:
+  - A per-request delivery record (`RWGO_Delivery`) decides what was delivered. An arm counts only on its own page, when no site-wide test took over the request, and when the visitor's existing assignment equals that arm. Recording never creates an assignment.
+  - Exposure, the "served" counter and the tracking script use the delivered arm only.
+  - Pages served from a full-page cache report their exposure through a new `POST rwgo/v1/exposure` endpoint. The server checks it against the same rules, including whether a site-wide test would take over that page.
+  - A conversion is credited only to the arm this browser was shown, using a signed `rwgo_dlv` cookie set on delivery. Other conversions return `recorded: false, reason: not_delivered`.
+- **Unreliable history is flagged, not deleted.** On first load, each page test's history is assessed against the site-wide tests' event history:
+  - **valid:** no overlap, so nothing changes;
+  - **partial:** the overlapping periods, padded a day each side, are flagged;
+  - **restart:** events from a deleted test overlap, so validity can't be established and a new measurement epoch starts.
+
+  Flagged periods are kept as raw data but left out of winner calculations and automatic promotion. Those tests are judged on valid-period exposures only. Reports show a plain-language notice, and the AI/Cloud snapshot gets an additive `measurement` field so recommendations ignore the same periods.
+- **Measurement contract `rwgo.measurement/v1` (additive).** Each snapshot experiment row carries `measurement`:
+  - `status`, `epoch` and `revision`;
+  - `valid_since` and `unreliable_periods`, as ISO 8601 UTC, half-open `[start, end)` intervals;
+  - valid-only exposure and conversion `aggregates` with provenance, so Decision Cloud never derives valid results from lifetime totals.
+
+  Unassessed or unreadable records fail closed: `eligible: false`, no aggregates, no winner. Schema and shared fixtures (valid, partial, restart, new epoch, missing, malformed) are in `docs/contracts/`; documented in `docs/MEASUREMENT-CONTRACT.md`.
+- **Returning visitors (P21-1).** A conversion is no longer credited while a site-wide test is switching the page test off, even when an earlier delivery cookie names the arm. Applies to REST goals (`recorded: false, reason: suppressed`) and to WooCommerce server-side goals, which now also require a delivery rather than just an assignment.
+- **Exposure under-count (O1).** Exposures were de-duplicated on the assignment cookie, which holds only the experiment-to-arm map and is the same for many visitors. Forty visitors could record two exposures, which inflated conversion rates (for example 2,200%). Exposures are now de-duplicated per browser, using a random first-party `rwgo_vid` cookie set only when measurement is allowed. Site-wide goal de-duplication uses the same id.
+- **Under-counted history is set aside.** Once, on upgrade, every page test that has recorded data starts a new measurement epoch (`exposure_undercount`). Earlier data is kept but no longer used for winners, promotion or Cloud recommendations. Reports explain why and when counting restarted.
+- **Epochs.** The delivery cookie records the measurement epoch. After a restart or new epoch, an older delivery no longer credits conversions until the visitor is delivered again.
+
+## [0.5.14] - 2026-12-24
+
+### Security
+- Updates from ReactWoo are checked against the SHA-256 checksum published with the release before they are installed. A tampered download, a malformed checksum or a missing checksum stops the update, and the downloaded file is deleted. WordPress.org updates are not affected. (Decisions 417b, 420a; PR #20.)
+
+### Changed
+- Updates delivered by ReactWoo now show the same details as a WordPress.org update. The publish workflow sends the release's compatible WordPress versions ("Requires at least" and "Tested up to"), the changelog, and the icon and banner images that exist in the repository. The update row and the "View details" window show them. Missing images are left out rather than published as broken links. (PR #17, Decision 415a.)
+- The minimum PHP version (already published from the plugin header, or the readme when the header has none) now reaches WordPress's update row through Geo Core 1.9.37, so WordPress disables "Update now" and auto-updates on sites whose PHP is too old.
+- The published changelog is limited to the 15 most recent releases, because the update API refuses a changelog over 100,000 characters (and with it the whole publish). The full history stays in `readme.txt`.
+- "Requires PHP" is now 8.1 in the readme and the plugin header, matching Geo Core, which this plugin needs. Sites below PHP 8.1 could not run Geo Core already, so nothing changes for working sites.
+
+
+### Changed
+- **Slug-swap promotion (Mode B):** Scaffold present (`RWGO_Promotion_Slug_Scaffold`); UI not exposed until ordering and redirects are fully validated.
+
 ## [0.5.13] - 2026-12-03
 
 ### Fixed
@@ -134,54 +182,6 @@ Staging upload only. Not tagged and not published to the ReactWoo update catalog
 
 ### Added
 - Site-wide design test: one assignment per visitor across a page map, served at the original URL, with a 90-day `rwgo_site` cookie, LiteSpeed vary, bot and editor exclusions, and a `manage_options` QA override.
-
-## [Unreleased]
-
-## [0.5.15] - 2026-12-24
-
-### Fixed
-- **WooCommerce conversions were never recorded (since 0.2.0, WC21-6).** The add-to-cart, begin-checkout and purchase goals were registered from inside the hook that was already running, so WordPress never called them. They are now registered directly, exactly once. A server-side conversion is credited only for a real delivery in the current measurement epoch, with measurement consent and no site-wide suppression. Duplicates are prevented: once per session for checkout, once per order for purchase. Earlier results lacked these conversions entirely; they are excluded by the 0.5.15 restart. Begin checkout is also counted on the WooCommerce **Checkout block**, which never fires the classic hook (WC21-7). The session and order markers are set only when the conversion was recorded, so a refused attempt no longer blocks a later legitimate one (WC21-8). Promotions of tests that had WooCommerce goals should be reviewed, and an admin notice now lists them. See `docs/WC21-6-WOOCOMMERCE-GOALS-IMPACT.md`.
-- **Same-day restarts under-counted exposures (E21-1).** An exposure's de-duplication id now includes the measurement epoch, so a visitor re-delivered after a restart on the same day is counted again. Epoch 1 keeps the previous id, so the upgrade itself doesn't double count.
-- **Tests without a measurement record no longer count as reliable (S21-4).** A test with no integrity record now fails closed even on a site that was assessed: no results, no winner, no automatic promotion, and `eligible: false` with no aggregates for Decision Cloud. Records are created explicitly:
-  - valid from the assessment when all of a test's data is newer;
-  - otherwise a restart from now;
-  - new tests get one when they are created.
-- **Measurement integrity (D1, all plans).** Page tests were measured by assignment instead of by what visitors saw. While a site-wide test with a header or footer split was active, every page test was switched off, yet each still recorded exposure and conversions for the visitor's assigned arm, including variant B, though the visitor saw control. The same happened on pages in a site-wide test's page map. Now:
-  - A per-request delivery record (`RWGO_Delivery`) decides what was delivered. An arm counts only on its own page, when no site-wide test took over the request, and when the visitor's existing assignment equals that arm. Recording never creates an assignment.
-  - Exposure, the "served" counter and the tracking script use the delivered arm only.
-  - Pages served from a full-page cache report their exposure through a new `POST rwgo/v1/exposure` endpoint. The server checks it against the same rules, including whether a site-wide test would take over that page.
-  - A conversion is credited only to the arm this browser was shown, using a signed `rwgo_dlv` cookie set on delivery. Other conversions return `recorded: false, reason: not_delivered`.
-- **Unreliable history is flagged, not deleted.** On first load, each page test's history is assessed against the site-wide tests' event history:
-  - **valid:** no overlap, so nothing changes;
-  - **partial:** the overlapping periods, padded a day each side, are flagged;
-  - **restart:** events from a deleted test overlap, so validity can't be established and a new measurement epoch starts.
-
-  Flagged periods are kept as raw data but left out of winner calculations and automatic promotion. Those tests are judged on valid-period exposures only. Reports show a plain-language notice, and the AI/Cloud snapshot gets an additive `measurement` field so recommendations ignore the same periods.
-- **Measurement contract `rwgo.measurement/v1` (additive).** Each snapshot experiment row carries `measurement`:
-  - `status`, `epoch` and `revision`;
-  - `valid_since` and `unreliable_periods`, as ISO 8601 UTC, half-open `[start, end)` intervals;
-  - valid-only exposure and conversion `aggregates` with provenance, so Decision Cloud never derives valid results from lifetime totals.
-
-  Unassessed or unreadable records fail closed: `eligible: false`, no aggregates, no winner. Schema and shared fixtures (valid, partial, restart, new epoch, missing, malformed) are in `docs/contracts/`; documented in `docs/MEASUREMENT-CONTRACT.md`.
-- **Returning visitors (P21-1).** A conversion is no longer credited while a site-wide test is switching the page test off, even when an earlier delivery cookie names the arm. Applies to REST goals (`recorded: false, reason: suppressed`) and to WooCommerce server-side goals, which now also require a delivery rather than just an assignment.
-- **Exposure under-count (O1).** Exposures were de-duplicated on the assignment cookie, which holds only the experiment-to-arm map and is the same for many visitors. Forty visitors could record two exposures, which inflated conversion rates (for example 2,200%). Exposures are now de-duplicated per browser, using a random first-party `rwgo_vid` cookie set only when measurement is allowed. Site-wide goal de-duplication uses the same id.
-- **Under-counted history is set aside.** Once, on upgrade, every page test that has recorded data starts a new measurement epoch (`exposure_undercount`). Earlier data is kept but no longer used for winners, promotion or Cloud recommendations. Reports explain why and when counting restarted.
-- **Epochs.** The delivery cookie records the measurement epoch. After a restart or new epoch, an older delivery no longer credits conversions until the visitor is delivered again.
-
-## [0.5.14] - 2026-12-24
-
-### Security
-- Updates from ReactWoo are checked against the SHA-256 checksum published with the release before they are installed. A tampered download, a malformed checksum or a missing checksum stops the update, and the downloaded file is deleted. WordPress.org updates are not affected. (Decisions 417b, 420a; PR #20.)
-
-### Changed
-- Updates delivered by ReactWoo now show the same details as a WordPress.org update. The publish workflow sends the release's compatible WordPress versions ("Requires at least" and "Tested up to"), the changelog, and the icon and banner images that exist in the repository. The update row and the "View details" window show them. Missing images are left out rather than published as broken links. (PR #17, Decision 415a.)
-- The minimum PHP version (already published from the plugin header, or the readme when the header has none) now reaches WordPress's update row through Geo Core 1.9.37, so WordPress disables "Update now" and auto-updates on sites whose PHP is too old.
-- The published changelog is limited to the 15 most recent releases, because the update API refuses a changelog over 100,000 characters (and with it the whole publish). The full history stays in `readme.txt`.
-- "Requires PHP" is now 8.1 in the readme and the plugin header, matching Geo Core, which this plugin needs. Sites below PHP 8.1 could not run Geo Core already, so nothing changes for working sites.
-
-
-### Changed
-- **Slug-swap promotion (Mode B):** Scaffold present (`RWGO_Promotion_Slug_Scaffold`); UI not exposed until ordering and redirects are fully validated.
 
 ## [0.4.63] - 2026-06-08
 
