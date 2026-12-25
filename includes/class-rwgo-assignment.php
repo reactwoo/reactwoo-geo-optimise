@@ -218,6 +218,10 @@ class RWGO_Assignment {
 		if ( '' === $slug || '' === $variant ) {
 			return;
 		}
+		if ( class_exists( 'RWGO_Counters', false ) ) {
+			RWGO_Counters::increment( 'assigned', $slug, $variant ); // P22-3: atomic.
+			return;
+		}
 		$opt = get_option( 'rwgo_experiment_variant_counts', array() );
 		if ( ! is_array( $opt ) ) {
 			$opt = array();

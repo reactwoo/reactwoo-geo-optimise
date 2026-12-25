@@ -37,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Page tests on a request whose header and footer only were changed by a site-wide test are no longer treated as taken over when stacking is allowed. A body takeover still always wins.
 - Ending a test in a split hands its share back as "not in any test". The other tests' visitors stay where they are.
 
+### Fixed
+- **Unpaid plans no longer serve page-test variants during a header/footer split (P22-1).** On real Elementor Pro, a page test could still redirect visitors to variant B, unmeasured. The pause is now decided from the site-wide test's settings, not from request timing.
+- **"Together with" reports show the tests this one actually ran with (P22-2).** Finished or paused site-wide tests keep their table, and site-wide tests it never ran with no longer show an empty one.
+- **Visitor counters no longer lose counts under heavy traffic (P22-3).** The "assigned" and "served" counts per version are now updated atomically. Existing totals are kept.
+- **Clearer wording** when a test has no measurement record yet (P22-4), and **stronger text contrast** for secondary text on Geo Optimise screens, from 4.3:1 to 6.6:1 (P22-5).
+
 ## [0.5.15] - 2026-12-24
 
 ### Fixed

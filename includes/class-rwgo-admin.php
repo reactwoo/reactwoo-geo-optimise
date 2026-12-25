@@ -1507,7 +1507,11 @@ class RWGO_Admin {
 		delete_option( 'rwgo_geo_event_count' );
 		delete_option( 'rwgo_route_resolved_count' );
 		delete_option( 'rwgo_assignment_count' );
-		delete_option( 'rwgo_experiment_variant_counts' );
+		if ( class_exists( 'RWGO_Counters', false ) ) {
+			RWGO_Counters::reset( 'assigned' );
+		} else {
+			delete_option( 'rwgo_experiment_variant_counts' );
+		}
 		wp_safe_redirect( add_query_arg( 'reset', '1', self::developer_url( 'diagnostics' ) ) );
 		exit;
 	}

@@ -335,6 +335,9 @@ class RWGO_Sitewide {
 	 * @return bool
 	 */
 	public static function request_suppresses_page_tests() {
+		if ( self::unpaid_split_pauses_page_tests() ) {
+			return true;
+		}
 		if ( ! self::$handled ) {
 			return false;
 		}
@@ -354,6 +357,9 @@ class RWGO_Sitewide {
 		if ( null === $cfg || $page_id <= 0 ) {
 			return false;
 		}
+		if ( self::unpaid_split_pauses_page_tests() ) {
+			return true;
+		}
 		if ( null !== self::row_for_variant_page( $cfg, $page_id ) || null !== self::row_for_source_page( $cfg, $page_id ) ) {
 			return true;
 		}
@@ -361,6 +367,25 @@ class RWGO_Sitewide {
 			return false;
 		}
 		return ! ( class_exists( 'RWGO_Stacking', false ) && RWGO_Stacking::stacking_allowed() );
+	}
+
+	/**
+	 * P22-1: without stacking (unpaid plan), an active site-wide test that
+	 * splits the header or footer pauses every page test, on every page.
+	 *
+	 * This is decided from the configuration alone, the same way the conflict
+	 * matrix decides `paused_by_sitewide`, so it does not depend on hook
+	 * order, on Elementor Pro having loaded its theme builder yet, or on
+	 * whether this page is excluded from the split.
+	 *
+	 * @return bool
+	 */
+	public static function unpaid_split_pauses_page_tests() {
+		if ( class_exists( 'RWGO_Stacking', false ) && RWGO_Stacking::stacking_allowed() ) {
+			return false;
+		}
+		$cfg = self::active_config();
+		return null !== $cfg && self::surfaces( $cfg )['header_footer'];
 	}
 
 	/**

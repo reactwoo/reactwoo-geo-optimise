@@ -33,6 +33,8 @@
 
 ## Runtime
 
+- **Unpaid plans (P22-1):** while a site-wide test that changes the header or footer is active, every page test shows the original page and records nothing. This is decided from the site-wide configuration alone (`RWGO_Sitewide::unpaid_split_pauses_page_tests()`), the same way the conflict matrix decides `paused_by_sitewide`. It therefore no longer depends on hook order, on Elementor Pro having loaded its theme builder, or on a page being excluded from the split. The page redirect, delivery, exposure and conversion paths all use it.
+
 - `RWGO_Sitewide` records whether the **body** was taken over (page map swap, variant-URL redirect, shared preview) separately from a header/footer-only split.
 - **Suppression:**
   - `request_suppresses_page_tests()` and `would_suppress_page_test()` decide when page tests stand aside: always for a body takeover, and for a header/footer split only without the paid plan.
@@ -54,7 +56,8 @@
 
 - **Assigned and measured visitors** side by side, with what the difference means. The results table names the count the rate uses.
 - **Together with "…" (paid):**
-  - a 2×2 table for each stacked partner: measured visitors, converting visitors, and the rate with a Wilson 95% range;
+  - a 2×2 table for each header/footer partner **this test actually ran with**: a site-wide test (running, paused or finished) with visitors measured in both tests' valid periods (P22-2). A finished pair keeps its table, marked "(no longer running)". A site-wide test it never ran with gets no table, rather than an empty "0 of 0";
+  - each table shows measured visitors, converting visitors, and the rate with a Wilson 95% range;
   - an interaction check (difference of differences, with a 95% interval) under these rules:
     - at least 100 visitors and 20 converting visitors per cell, otherwise "not enough reliable data", with what is missing;
     - "affect each other" only when the interval excludes zero **and** the size is at least 20% of the pooled baseline;
@@ -62,6 +65,8 @@
   - **Fixed horizon:** the verdict is computed once, when every cell first meets the minimum, and kept until either test's measurement revision changes. Later data is shown but not re-tested.
   - **No combined winner.**
 - **Why history is excluded:** the #21 measurement notices, unchanged.
+
+- **Assigned and served counters (P22-3, all plans):** each experiment and arm now has its own option row (`rwgo_cnt_a:{key}:{arm}`, `rwgo_cnt_s:{key}:{arm}`, not autoloaded). Each is incremented by one atomic `INSERT … ON DUPLICATE KEY UPDATE`, so concurrent visitors no longer overwrite each other. Totals stored in the old options are kept and added on read. "Reset counts" clears both. Winners never used these counters.
 
 ## Migration and compatibility
 
@@ -88,6 +93,11 @@
   - every rule combination from both sides, plain-language messages;
   - suppression and delivery under a header/footer split, paid and unpaid;
   - delivery refused outside the layer allocation.
+- Fix commit (Grok's 5u):
+  - `RWGOStackingTest` adds `test_p22_1_unpaid_split_pauses_page_tests_from_config_alone`, which covers a request not yet marked by the site-wide test, delivery refused, paid stacking, a paused site-wide test and page-map-only tests;
+  - it also adds `test_p22_2_cross_tabs_show_only_partners_that_ran_together_whatever_their_status`;
+  - `RWGOCountersTest` (4): one atomic statement, legacy totals added, bounded names, no-database fallback.
+  - Mutation-checked: removing the config rule fails the P22-1 test.
 - `RWGOInteractionTest` (6): Wilson reference values, missing-data reporting, no interaction, a clear practical interaction, a clear but tiny one, and fixed-horizon checkpoints.
 - #21's suites still pass (`RWGODeliveryIntegrityTest` 12, `RWGOMeasurementContractTest` 13).
 

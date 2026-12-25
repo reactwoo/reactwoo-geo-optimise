@@ -518,7 +518,7 @@ final class RWGO_Measurement_Epochs {
 				return sprintf( __( 'Results before %s could not be confirmed as reliable, so measurement restarted then. Earlier data is kept but not used to pick a winner.', 'reactwoo-geo-optimise' ), substr( (string) $state['valid_since'], 0, 10 ) );
 			case 'unassessed':
 				return 'missing_record' === $state['reason']
-					? __( 'This test has no measurement record yet, so its results cannot be trusted and no winner is shown. Geo Optimise creates one automatically within the hour; results then count from that point, and earlier data is kept but not used.', 'reactwoo-geo-optimise' )
+					? __( 'This test has no measurement record yet, so no results or winner are shown. Geo Optimise creates one automatically within the hour. Data recorded since the site was last checked will count. If older data can\'t be confirmed as reliable, counting restarts and the older data is kept but not used to pick a winner.', 'reactwoo-geo-optimise' )
 					: __( 'Measurement checks for this test have not run yet. No winner is shown until they have.', 'reactwoo-geo-optimise' );
 			case 'unknown':
 				return __( 'This test\'s measurement record could not be read, so no winner is shown. Contact support if this persists.', 'reactwoo-geo-optimise' );

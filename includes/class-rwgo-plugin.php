@@ -59,6 +59,7 @@ class RWGO_Plugin {
 		RWGO_Settings::init();
 
 		require_once RWGO_PATH . 'includes/class-rwgo-stats.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-counters.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-assignment.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-cache-compat.php';
 		require_once RWGO_PATH . 'includes/functions-rwgo.php';

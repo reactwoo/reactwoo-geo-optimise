@@ -23,6 +23,8 @@ require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-layers.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-stacking.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-delivery.php';
 require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-measurement-epochs.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-theme-context.php';
+require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-stacking-admin.php';
 
 /**
  * @covers RWGO_Layers
@@ -252,6 +254,67 @@ class RWGOStackingTest extends PHPUnit\Framework\TestCase {
 		$this->assertTrue( RWGO_Sitewide::request_suppresses_page_tests(), 'a body takeover always wins' );
 		$this->sitewide_state( false, false );
 		$this->assertFalse( RWGO_Sitewide::request_suppresses_page_tests() );
+	}
+
+	public function test_p22_1_unpaid_split_pauses_page_tests_from_config_alone(): void {
+		// Real Elementor Pro timing: the site-wide test has not marked the
+		// request yet (and the theme builder class may not be loaded).
+		$this->sitewide_state( false, false );
+		$this->allow_stacking( false );
+		$GLOBALS['rwga_test_options'][ RWGO_Sitewide::OPTION ] = array(
+			'test_type'      => 'sitewide',
+			'status'         => 'active',
+			'experiment_key' => 'sw',
+			'theme_context'  => array( 'control' => array( 'header' => 101, 'footer' => 102 ), 'variant' => array( 'header' => 201, 'footer' => 202 ) ),
+		);
+		$this->assertTrue( RWGO_Sitewide::unpaid_split_pauses_page_tests(), 'config pauses' );
+		$this->assertTrue( RWGO_Sitewide::request_suppresses_page_tests(), 'page swapper stands aside: no redirect to variant B' );
+		$this->assertTrue( RWGO_Sitewide::would_suppress_page_test( 10 ), 'would suppress' );
+
+		$cfg           = $this->page_test( 'rwgo_page_10_ab_x', 10, 11 );
+		$cfg['status'] = 'active';
+		$_COOKIE[ RWGO_Assignment::COOKIE ] = wp_json_encode( array( 'rwgo_page_10_ab_x' => 'var_b' ) );
+		$this->assertFalse( RWGO_Delivery::resolve( $cfg, 11 )['delivered'], 'variant B is never delivered' );
+		RWGO_Delivery::reset();
+
+		$this->allow_stacking( true );
+		$this->assertFalse( RWGO_Sitewide::unpaid_split_pauses_page_tests(), 'paid: stacking allowed' );
+		$this->assertTrue( RWGO_Delivery::resolve( $cfg, 11 )['delivered'] );
+		RWGO_Delivery::reset();
+
+		$this->allow_stacking( false );
+		$GLOBALS['rwga_test_options'][ RWGO_Sitewide::OPTION ]['status'] = 'paused';
+		$this->assertFalse( RWGO_Sitewide::unpaid_split_pauses_page_tests(), 'only while the site-wide test is active' );
+		$GLOBALS['rwga_test_options'][ RWGO_Sitewide::OPTION ] = array( 'test_type' => 'sitewide', 'status' => 'active', 'experiment_key' => 'sw', 'page_map' => array( array( 'source_page_id' => 50, 'variant_page_id' => 51 ) ) );
+		$this->assertFalse( RWGO_Sitewide::unpaid_split_pauses_page_tests(), 'a page-map-only site-wide test does not pause other pages' );
+		unset( $GLOBALS['rwga_test_options'][ RWGO_Sitewide::OPTION ] );
+	}
+
+	public function test_p22_2_cross_tabs_show_only_partners_that_ran_together_whatever_their_status(): void {
+		$hf = static function ( $key, $status ) {
+			return array(
+				'test_type'      => 'sitewide',
+				'experiment_key' => $key,
+				'status'         => $status,
+				'theme_context'  => array( 'control' => array( 'header' => 1, 'footer' => 2 ), 'variant' => array( 'header' => 3, 'footer' => 4 ) ),
+			);
+		};
+		$partners = array(
+			array( 'cfg' => $hf( 'sw_ended', 'completed' ), 'title' => 'Old header', 'post_id' => 1 ),
+			array( 'cfg' => $hf( 'sw_now', 'active' ), 'title' => 'New footer', 'post_id' => 2 ),
+			array( 'cfg' => array( 'test_type' => 'sitewide', 'experiment_key' => 'sw_map', 'status' => 'active', 'page_map' => array( array( 'source_page_id' => 50, 'variant_page_id' => 51 ) ) ), 'title' => 'Map only', 'post_id' => 3 ),
+		);
+		$asked  = array();
+		$report = static function ( array $a, array $b ) use ( &$asked ) {
+			$asked[] = $b['experiment_key'];
+			$n       = 'sw_ended' === $b['experiment_key'] ? 500 : 0; // Only the ended test shared visitors.
+			$cell    = array( 'visitors' => $n, 'conversions' => 0 );
+			return array( 'current' => array( 'cells' => array( 'control' => array( 'control' => $cell, 'var_b' => $cell ), 'var_b' => array( 'control' => $cell, 'var_b' => $cell ) ) ), 'verdict' => null );
+		};
+		$pairs = RWGO_Stacking_Admin::cross_tab_pairs( $this->page_test( 'rwgo_page_10_ab_x', 10, 11 ), $partners, $report );
+		$this->assertSame( array( 'Old header (no longer running)' ), array_column( $pairs, 'title' ), 'finished pair kept; no "0 of 0" table for a test it never ran with' );
+		$this->assertSame( array( 'sw_ended', 'sw_now' ), $asked, 'page-map-only tests are not header/footer partners' );
+		$this->assertSame( array(), RWGO_Stacking_Admin::cross_tab_pairs( $hf( 'sw', 'active' ), $partners, $report ), 'only page tests get cross-tabs' );
 	}
 
 	public function test_stacked_page_test_is_delivered_under_a_header_footer_split(): void {

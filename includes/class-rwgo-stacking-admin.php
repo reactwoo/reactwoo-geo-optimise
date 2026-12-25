@@ -367,27 +367,103 @@ final class RWGO_Stacking_Admin {
 		if ( ! class_exists( 'RWGO_Interaction', false ) || ! RWGO_Stacking::stacking_allowed() ) {
 			return;
 		}
-		$me = RWGO_Stacking::surfaces( $cfg );
-		if ( 'page' !== $me['kind'] ) {
-			return;
-		}
-		foreach ( self::others( $me['key'] ) as $o ) {
-			$rel = RWGO_Stacking::relation( $me, RWGO_Stacking::surfaces( $o['cfg'] ), true );
-			if ( null === $rel || 'stacked_with_header_footer' !== $rel['code'] ) {
-				continue;
+		$pairs = self::cross_tab_pairs(
+			$cfg,
+			self::report_partners( isset( $cfg['experiment_key'] ) ? (string) $cfg['experiment_key'] : '' ),
+			static function ( array $a, array $b ) {
+				return RWGO_Interaction::report( $a, $b );
 			}
-			self::render_cross_tab( $cfg, $o['cfg'], (string) $o['title'] );
+		);
+		foreach ( $pairs as $pair ) {
+			self::render_cross_tab( $pair['res'], $pair['title'] );
 		}
 	}
 
 	/**
-	 * @param array<string, mixed> $a_cfg   Page test.
-	 * @param array<string, mixed> $b_cfg   Other test.
+	 * P22-2: site-wide tests a page test could have run alongside, whatever
+	 * their status now (running, paused or finished), so a finished pair keeps
+	 * its report.
+	 *
+	 * @param string $exclude_key This test.
+	 * @return list<array{cfg:array<string,mixed>, title:string, post_id:int}>
+	 */
+	public static function report_partners( $exclude_key ) {
+		$exclude_key = sanitize_key( (string) $exclude_key );
+		$out         = array();
+		$seen        = array();
+		if ( class_exists( 'RWGO_Sitewide', false ) ) {
+			$sw  = RWGO_Sitewide::get_config();
+			$key = isset( $sw['experiment_key'] ) ? sanitize_key( (string) $sw['experiment_key'] ) : '';
+			if ( '' !== $key && $key !== $exclude_key && RWGO_Sitewide::is_sitewide_config( $sw ) ) {
+				$seen[ $key ] = true;
+				$out[]        = array( 'cfg' => $sw, 'title' => isset( $sw['name'] ) ? (string) $sw['name'] : __( 'Site-wide test', 'reactwoo-geo-optimise' ), 'post_id' => 0 );
+			}
+		}
+		if ( class_exists( 'RWGO_Experiment_Repository', false ) && class_exists( 'RWGO_Sitewide', false ) ) {
+			foreach ( RWGO_Experiment_Repository::query_experiments( array( 'posts_per_page' => 500 ) ) as $post ) {
+				if ( ! $post instanceof \WP_Post ) {
+					continue;
+				}
+				$cfg = RWGO_Experiment_Repository::get_config( $post->ID );
+				$key = isset( $cfg['experiment_key'] ) ? sanitize_key( (string) $cfg['experiment_key'] ) : '';
+				if ( '' === $key || $key === $exclude_key || isset( $seen[ $key ] ) || ! RWGO_Sitewide::is_sitewide_config( $cfg ) ) {
+					continue;
+				}
+				$seen[ $key ] = true;
+				$out[]        = array( 'cfg' => $cfg, 'title' => get_the_title( $post ), 'post_id' => (int) $post->ID );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * P22-2: the header/footer partners this page test actually ran with,
+	 * that is, with visitors measured in both tests' valid periods. A partner
+	 * with no shared visitors gets no table. Pure apart from $report.
+	 *
+	 * @param array<string, mixed>                                            $cfg      Page test.
+	 * @param list<array{cfg:array<string,mixed>, title:string, post_id:int}> $partners Candidates.
+	 * @param callable                                                        $report   fn( array $a, array $b ): array (RWGO_Interaction::report()).
+	 * @return list<array{title:string, res:array<string,mixed>}>
+	 */
+	public static function cross_tab_pairs( array $cfg, array $partners, callable $report ) {
+		$me = RWGO_Stacking::surfaces( $cfg );
+		if ( 'page' !== $me['kind'] ) {
+			return array();
+		}
+		$out = array();
+		foreach ( $partners as $o ) {
+			$rel = RWGO_Stacking::relation( $me, RWGO_Stacking::surfaces( $o['cfg'] ), true );
+			if ( null === $rel || 'stacked_with_header_footer' !== $rel['code'] ) {
+				continue;
+			}
+			$res      = call_user_func( $report, $cfg, $o['cfg'] );
+			$measured = 0;
+			foreach ( isset( $res['current']['cells'] ) && is_array( $res['current']['cells'] ) ? $res['current']['cells'] : array() as $row ) {
+				foreach ( is_array( $row ) ? $row : array() as $cell ) {
+					$measured += (int) ( $cell['visitors'] ?? 0 );
+				}
+			}
+			if ( $measured <= 0 ) {
+				continue;
+			}
+			$title  = (string) $o['title'];
+			$status = sanitize_key( (string) ( $o['cfg']['status'] ?? '' ) );
+			if ( 'active' !== $status ) {
+				/* translators: %s: test name */
+				$title = sprintf( __( '%s (no longer running)', 'reactwoo-geo-optimise' ), $title );
+			}
+			$out[] = array( 'title' => $title, 'res' => $res );
+		}
+		return $out;
+	}
+
+	/**
+	 * @param array<string, mixed> $res     RWGO_Interaction::report() result.
 	 * @param string               $b_title Other test name.
 	 * @return void
 	 */
-	private static function render_cross_tab( array $a_cfg, array $b_cfg, $b_title ) {
-		$res     = RWGO_Interaction::report( $a_cfg, $b_cfg );
+	private static function render_cross_tab( array $res, $b_title ) {
 		$cur     = $res['current'];
 		$verdict = $res['verdict'];
 		$label   = static function ( $arm ) {

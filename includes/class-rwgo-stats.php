@@ -28,6 +28,10 @@ class RWGO_Stats {
 		if ( '' === $experiment_key || '' === $variant_slug ) {
 			return;
 		}
+		if ( class_exists( 'RWGO_Counters', false ) ) {
+			RWGO_Counters::increment( 'served', $experiment_key, $variant_slug ); // P22-3: atomic.
+			return;
+		}
 		$opt = get_option( self::SERVED_OPTION, array() );
 		if ( ! is_array( $opt ) ) {
 			$opt = array();
@@ -44,6 +48,9 @@ class RWGO_Stats {
 	 * @return array<string, array<string, int>>
 	 */
 	public static function get_served_distribution() {
+		if ( class_exists( 'RWGO_Counters', false ) ) {
+			return RWGO_Counters::read( 'served' );
+		}
 		$opt = get_option( self::SERVED_OPTION, array() );
 		return is_array( $opt ) ? $opt : array();
 	}
@@ -54,11 +61,11 @@ class RWGO_Stats {
 	 * @return array<string, mixed> Includes `experiment_variant_counts` (nested array) when assignments occurred; `csv_export_count`, `last_csv_export_gmt` after exports; `assignment_per_route_resolved` when route events exist.
 	 */
 	public static function get_snapshot() {
-		$dist = get_option( 'rwgo_experiment_variant_counts', array() );
+		$dist = class_exists( 'RWGO_Counters', false ) ? RWGO_Counters::read( 'assigned' ) : get_option( 'rwgo_experiment_variant_counts', array() );
 		if ( ! is_array( $dist ) ) {
 			$dist = array();
 		}
-		$served = get_option( self::SERVED_OPTION, array() );
+		$served = self::get_served_distribution();
 		if ( ! is_array( $served ) ) {
 			$served = array();
 		}
