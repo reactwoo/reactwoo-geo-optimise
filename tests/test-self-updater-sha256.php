@@ -148,13 +148,17 @@ foreach ( array( 'abc123', str_repeat( 'g', 64 ), substr( $good_sha, 0, 63 ), $g
 	sha_assert( 'D4: malformed sha256 #' . ( $i + 1 ) . ' unlinks the temp file', is_string( $tmp ) && ! file_exists( $tmp ) );
 }
 
-// No sha256 from the API: unchanged behaviour.
-sha_respond( null, false );
-$result = RWGO_Self_Updater::filter_upgrader_pre_download( false, 'https://api.reactwoo.com/rwgo-update-placeholder/reactwoo-geo-optimise?version=0.99.0&current=0.5.0' );
-sha_assert( 'D4: a response without sha256 returns the downloaded temp file as before', is_string( $result ) && is_file( $result ) );
-if ( is_string( $result ) && is_file( $result ) ) {
-	unlink( $result );
+// 420a D13: no sha256 from the API fails closed, before any download.
+foreach ( array( 'absent' => array( null, false ), 'null' => array( null, true ), 'empty' => array( '', true ) ) as $label => $case ) {
+	sha_respond( $case[0], $case[1] );
+	$before = count( $GLOBALS['rw_downloads'] ?? array() );
+	$result = RWGO_Self_Updater::filter_upgrader_pre_download( false, 'https://api.reactwoo.com/rwgo-update-placeholder/reactwoo-geo-optimise?version=0.99.0&current=0.5.0' );
+	sha_assert( "D13: sha256 {$label} returns WP_Error", $result instanceof WP_Error && 'rwgo_updater_sha256_missing' === $result->get_error_code() );
+	sha_assert( "D13: sha256 {$label} downloads nothing", count( $GLOBALS['rw_downloads'] ?? array() ) === $before );
 }
+$probe = tempnam( sys_get_temp_dir(), 'rwd13' );
+$r13   = RWGO_Self_Updater::verify_download( $probe, null );
+sha_assert( 'D13: verify_download refuses a missing sha256 and unlinks the file', $r13 instanceof WP_Error && 'rwgo_updater_sha256_missing' === $r13->get_error_code() && ! file_exists( $probe ) );
 
 // A failed download is returned as-is.
 $GLOBALS['sha_download_error'] = true;

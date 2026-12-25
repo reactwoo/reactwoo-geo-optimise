@@ -225,13 +225,21 @@ class RWGO_Self_Updater {
 			return $reply;
 		}
 		$sha256 = array_key_exists( 'sha256', $offer ) ? $offer['sha256'] : null;
+		if ( null === $sha256 || '' === $sha256 ) {
+			// 420a D13: no checksum, no download.
+			return new WP_Error(
+				'rwgo_updater_sha256_missing',
+				'ReactWoo did not send a checksum for this update, so it was not installed. Open Plugins and try again.'
+			);
+		}
 		return self::verify_download( download_url( $offer['package'], 300 ), $sha256 );
 	}
 
 	/**
 	 * Check a downloaded update zip against the sha256 published by reactwoo-api.
 	 *
-	 * When the API sends no sha256 (older API), the download is returned as before.
+	 * reactwoo-api publishes a sha256 for every release (it refuses to publish
+	 * without one), so a missing value fails closed (420a D13).
 	 * When it sends one, the file must match; a malformed value fails closed.
 	 *
 	 * @param mixed $tmp_file Result of download_url(): local path or WP_Error.
@@ -243,7 +251,11 @@ class RWGO_Self_Updater {
 			return $tmp_file;
 		}
 		if ( null === $sha256 || '' === $sha256 ) {
-			return $tmp_file;
+			self::discard_download( $tmp_file );
+			return new WP_Error(
+				'rwgo_updater_sha256_missing',
+				'ReactWoo did not send a checksum for this update, so it was not installed. Open Plugins and try again.'
+			);
 		}
 		$expected = is_string( $sha256 ) ? strtolower( trim( $sha256 ) ) : '';
 		if ( ! preg_match( '/^[a-f0-9]{64}$/', $expected ) ) {
