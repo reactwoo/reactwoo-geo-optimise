@@ -41,6 +41,14 @@ class RWGOStackingTest extends PHPUnit\Framework\TestCase {
 		unset( $GLOBALS['rwga_test_options'][ RWGO_Layers::OPTION ], $GLOBALS['rwga_test_options'][ RWGO_Sitewide::OPTION ] );
 	}
 
+	protected function tearDown(): void {
+		// P22-6: leave no stacking filter or site-wide state for other test files.
+		unset( $GLOBALS['rwga_test_filters']['rwgo_stacking_allowed'] );
+		unset( $GLOBALS['rwga_test_options'][ RWGO_Layers::OPTION ], $GLOBALS['rwga_test_options'][ RWGO_Sitewide::OPTION ] );
+		$this->sitewide_state( false, false );
+		RWGO_Delivery::reset();
+	}
+
 	private function layer( array $alloc, string $id = 'home' ): array {
 		return array( 'id' => $id, 'label' => 'Home page', 'surface' => 'page:10', 'allocations' => $alloc );
 	}
