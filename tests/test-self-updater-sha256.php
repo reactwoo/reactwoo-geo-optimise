@@ -160,6 +160,14 @@ $probe = tempnam( sys_get_temp_dir(), 'rwd13' );
 $r13   = RWGO_Self_Updater::verify_download( $probe, null );
 sha_assert( 'D13: verify_download refuses a missing sha256 and unlinks the file', $r13 instanceof WP_Error && 'rwgo_updater_sha256_missing' === $r13->get_error_code() && ! file_exists( $probe ) );
 
+// 420a D13: malformed (non-string, non-64-hex, whitespace) sha256 is refused before downloading.
+foreach ( array( 'abc123', str_repeat( 'g', 64 ), substr( $good_sha, 0, 63 ), $good_sha . '00', '   ', array( $good_sha ), 12345 ) as $i => $malformed ) {
+	sha_respond( $malformed );
+	$GLOBALS['rw_downloads'] = array();
+	$result = RWGO_Self_Updater::filter_upgrader_pre_download( false, 'https://api.reactwoo.com/rwgo-update-placeholder/reactwoo-geo-optimise?version=0.99.0&current=0.5.0' );
+	sha_assert( 'D13: malformed sha256 (pre-download) #' . ( $i + 1 ) . ' returns WP_Error without downloading', $result instanceof WP_Error && 'rwgo_updater_bad_sha256' === $result->get_error_code() && array() === $GLOBALS['rw_downloads'] );
+}
+
 // A failed download is returned as-is.
 $GLOBALS['sha_download_error'] = true;
 sha_respond( $good_sha );
