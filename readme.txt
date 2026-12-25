@@ -2,11 +2,10 @@
 Contributors: reactwoo
 Requires at least: 6.2
 Tested up to: 7.2
-Requires PHP: 7.4
+Requires PHP: 8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
-Stable tag: 0.5.13
-
+Stable tag: 0.5.14
 AI-assisted conversion optimisation and experiments on ReactWoo Geo Core. Includes merged Geo AI (review, recommendations, drafts) in the Optimise hub.
 
 == Description ==
@@ -25,6 +24,11 @@ See Geo Core `docs/phases/phase-6.md` for the author checklist, `docs/MERGE-GEO-
 2. Activate this plugin.
 
 == Changelog ==
+
+= 0.5.14 =
+* **Security:** updates are checked against their published SHA-256 checksum before installing; a mismatch or missing checksum stops the update.
+* **Update details for ReactWoo-hosted updates.** The update row and "View details" now show the release's compatible WordPress and PHP versions, the changelog, and the plugin's icon and banner where they exist, the same as a WordPress.org update. With Geo Core 1.9.37, WordPress will not offer the update on a site whose PHP is too old.
+* **Requires PHP 8.1**, matching Geo Core, which this plugin needs.
 
 = 0.5.13 =
 * **Fix:** A site-wide test no longer causes a 500 error on pages with no current post (empty archives, author pages, search, 404). Body templates are skipped on those requests. Header and footer templates are still rendered as themselves, and only their own CSS is enqueued. Any error while rendering template CSS is caught and the template is skipped.
