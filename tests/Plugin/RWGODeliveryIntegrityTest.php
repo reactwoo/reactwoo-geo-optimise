@@ -40,6 +40,15 @@ class RWGODeliveryIntegrityTest extends PHPUnit\Framework\TestCase {
 		$this->set_sitewide_handled( false );
 	}
 
+	protected function tearDown(): void {
+		// PHPUnit runs every case in the same worker. A case ending with a
+		// handled site-wide request must not suppress the next test class.
+		$this->set_sitewide_handled( false );
+		RWGO_Delivery::reset();
+		$_COOKIE = array();
+		$_GET    = array();
+	}
+
 	private function set_sitewide_handled( bool $on ): void {
 		$p = new ReflectionProperty( 'RWGO_Sitewide', 'handled' );
 		$p->setAccessible( true );
