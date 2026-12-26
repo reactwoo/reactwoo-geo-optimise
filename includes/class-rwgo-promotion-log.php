@@ -82,7 +82,7 @@ class RWGO_Promotion_Log {
 	 */
 	public static function list_recent( $limit = 20 ) {
 		global $wpdb;
-		$limit = max( 1, min( 50, (int) $limit ) );
+		$limit = max( 1, min( 500, (int) $limit ) ); // N21-1: the review notice reads up to 200.
 		$table = self::table_name();
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} ORDER BY created_at_gmt DESC LIMIT %d", $limit ) );

@@ -17,6 +17,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class RWGO_Exposure {
 
+	/** Per-browser measurement id (O1). */
+	const VISITOR_COOKIE = 'rwgo_vid';
+
 	/**
 	 * Record exposure for a rendered variant (safe to call on every page view).
 	 *
@@ -41,7 +44,10 @@ class RWGO_Exposure {
 		if ( '' === $session_hash ) {
 			return null;
 		}
-		$instance_id  = self::instance_id( $experiment_key, $variant_slug, $session_hash );
+		// E21-1: one exposure per visitor, arm, day *and* measurement epoch, so a
+		// visitor re-delivered after a same-day restart is counted again.
+		$epoch        = class_exists( 'RWGO_Measurement_Epochs', false ) ? RWGO_Measurement_Epochs::current_epoch( $experiment_key ) : 1;
+		$instance_id  = self::instance_id( $experiment_key, $variant_slug, $session_hash, $epoch );
 
 		if ( class_exists( 'RWGO_Event_Store', false ) && RWGO_Event_Store::has_event_instance_id( $instance_id ) ) {
 			return null;
@@ -90,17 +96,10 @@ class RWGO_Exposure {
 	 * @return string
 	 */
 	public static function session_hash() {
-		$raw   = '';
-		$names = array( 'rwgo_ab', 'rwgo_site' );
-		if ( class_exists( 'RWGO_Assignment', false ) ) {
-			array_unshift( $names, RWGO_Assignment::COOKIE );
-		}
-		foreach ( array_unique( $names ) as $cookie_name ) {
-			if ( ! empty( $_COOKIE[ $cookie_name ] ) && is_string( $_COOKIE[ $cookie_name ] ) ) {
-				$raw = (string) wp_unslash( $_COOKIE[ $cookie_name ] );
-				break;
-			}
-		}
+		// O1: dedupe per visitor. The assignment cookie holds only the
+		// experiment => arm map, which is the same for many visitors, so it
+		// must not be used as an identity.
+		$raw = self::visitor_id();
 		if ( '' === $raw ) {
 			$fingerprint = class_exists( 'RWGO_Theme_Context', false ) ? RWGO_Theme_Context::may_use_network_fingerprint() : true;
 			if ( ! $fingerprint ) {
@@ -114,13 +113,44 @@ class RWGO_Exposure {
 	}
 
 	/**
+	 * Random per-browser id in the first-party HttpOnly cookie rwgo_vid,
+	 * created on first need. Only reached after the measurement-consent check
+	 * in record(). Empty when it cannot be set (output already started).
+	 *
+	 * @return string
+	 */
+	public static function visitor_id() {
+		if ( ! empty( $_COOKIE[ self::VISITOR_COOKIE ] ) && is_string( $_COOKIE[ self::VISITOR_COOKIE ] ) ) {
+			$v = preg_replace( '/[^a-f0-9]/', '', strtolower( (string) $_COOKIE[ self::VISITOR_COOKIE ] ) );
+			if ( 32 === strlen( (string) $v ) ) {
+				return 'vid:' . $v;
+			}
+		}
+		if ( headers_sent() ) {
+			return '';
+		}
+		$v    = bin2hex( random_bytes( 16 ) );
+		$path = defined( 'COOKIEPATH' ) && COOKIEPATH ? COOKIEPATH : '/';
+		$dom  = defined( 'COOKIE_DOMAIN' ) && COOKIE_DOMAIN ? COOKIE_DOMAIN : '';
+		setcookie( self::VISITOR_COOKIE, $v, time() + 30 * 86400, $path, $dom, is_ssl(), true );
+		$_COOKIE[ self::VISITOR_COOKIE ] = $v;
+		if ( class_exists( 'RWGO_Cache_Compat', false ) ) {
+			RWGO_Cache_Compat::on_new_assignment_cookie();
+		}
+		return 'vid:' . $v;
+	}
+
+	/**
 	 * @param string $experiment_key Key.
 	 * @param string $variant_slug   Variant.
 	 * @param string $session_hash   Session hash.
+	 * @param int    $epoch          Measurement epoch (1 keeps the pre-0.5.15 id,
+	 *                               so an upgrade mid-day does not double count).
 	 * @return string
 	 */
-	public static function instance_id( $experiment_key, $variant_slug, $session_hash ) {
-		$digest = hash( 'sha256', $experiment_key . '|' . $variant_slug . '|' . $session_hash . '|' . gmdate( 'Y-m-d' ) );
+	public static function instance_id( $experiment_key, $variant_slug, $session_hash, $epoch = 1 ) {
+		$epoch  = max( 1, (int) $epoch );
+		$digest = hash( 'sha256', $experiment_key . '|' . $variant_slug . '|' . $session_hash . '|' . gmdate( 'Y-m-d' ) . ( $epoch > 1 ? '|e' . $epoch : '' ) );
 		return 'exp_' . substr( $digest, 0, 48 );
 	}
 }

@@ -150,6 +150,57 @@ OAuth tokens stay on **react-cloud**. Geo Optimise never stores Google secrets.
 
 Requires a valid Optimise license JWT (same Bearer used for other cloud geo routes).
 
+## Measurement integrity (0.5.15, D1, all plans)
+
+### Delivered, not assigned
+
+An arm counts only when it was **delivered**: the page rendered is that arm's page, no site-wide test took over the request, and the visitor's existing assignment equals the rendered arm (`RWGO_Delivery`). Exposure, the "served" counter and the tracking config use delivered arms only. Conversions are credited only to the arm in the signed `rwgo_dlv` cookie **for the current measurement epoch**. Pages from a full-page cache report exposure through `POST rwgo/v1/exposure`, which the server checks with the same rules.
+
+### Time and interval semantics
+
+- **Storage:** `created_at_gmt` holds UTC, as `Y-m-d H:i:s`.
+- **Snapshot:** times are ISO 8601 UTC (`2026-12-24T09:00:00Z`).
+- **Intervals:** every interval is **half-open** `[start, end)`. An event at exactly `end` is outside it.
+- **When an event counts:** its time is `>= valid_since` (when not null) and outside **every** unreliable period. Periods may be given as a list; consumers use their union.
+
+### States
+
+| `status` | Meaning | Eligible |
+|---|---|---|
+| `valid` | No overlap with a site-wide test. | yes |
+| `partial` | Overlapping periods flagged in `unreliable_periods`. | yes, outside them |
+| `restart` | Validity couldn't be established. A new epoch starts at `valid_since`. | yes, from `valid_since`. With no data yet, treat as insufficient data. |
+| `unassessed` | The one-off assessment hasn't run on this site (`reason: assessment_pending`), **or** this experiment has no integrity record (`reason: missing_record`, S21-4). An assessed site does not make an experiment's history reliable. | **no** (fail closed) |
+| `unknown` | The stored record is malformed. | **no** (fail closed) |
+
+Any `schema` value other than `rwgo.measurement/v1`, or a missing block, is treated like `unknown`.
+
+### Snapshot block (`rwgo.measurement/v1`)
+
+Each `geo_optimise.experiments[]` row carries `measurement`. Schema: `docs/contracts/rwgo-measurement.v1.schema.json`. When `eligible` is true, `aggregates.by_variant` holds **valid-only** exposure and conversion counts. They come from the same filtered queries the local winner uses. `aggregates.provenance` records the source, filter, epoch, revision and `computed_at`.
+
+**Consumers must not derive valid results from lifetime totals.** When `aggregates` is missing, or its `provenance.epoch` or `revision` doesn't match the block's, suppress recommendations, winners and automatic promotion for that experiment.
+
+### Epochs and cache invalidation
+
+- **Epoch:** `epoch` starts at 1 and increments on a restart, or when a new epoch is started (for example, an allocation change in RG-4). Data from earlier epochs never counts.
+- **Revision:** `revision` changes whenever status, epoch, `valid_since` or the unreliable periods change. Invalidate cached recommendations when it does, and re-check before applying one generated earlier.
+- **Delivery cookie:** entries carry the epoch they were delivered in. After an epoch change, a conversion is credited only once the visitor has been delivered again in the new epoch.
+
+### Shared fixtures
+
+`docs/contracts/measurement/` has one fixture per case: `valid`, `partial`, `restart`, `new-epoch`, `missing` (site unassessed), `missing-record` (assessed site, no record for the experiment) and `malformed`.
+
+### Explicit records (S21-4)
+
+Every experiment gets an explicit record. Nothing is assumed:
+
+- **No events yet:** valid from now.
+- **All events after the site assessment** (so recorded with 0.5.15 delivery-based, per-browser counting): valid from the assessment.
+- **Any older event:** `restart` (`history_unverified`), counting from now.
+
+Records are written when a test is created, when the site-wide test is saved, and by an hourly admin sweep. An existing record, malformed or not, is never overwritten. Each holds the stored input and the exact `measurement` block. `tests/Plugin/RWGOMeasurementContractTest.php` checks the code still produces them byte for byte.
+
 ## Not in this phase
 
 - Auto-publish GTM containers

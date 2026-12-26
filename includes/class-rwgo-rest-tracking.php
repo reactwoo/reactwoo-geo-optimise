@@ -39,6 +39,16 @@ class RWGO_REST_Tracking {
 		);
 		register_rest_route(
 			'rwgo/v1',
+			'/exposure',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'handle_exposure' ),
+				'permission_callback' => '__return_true',
+				'args'                => array(),
+			)
+		);
+		register_rest_route(
+			'rwgo/v1',
 			'/tracking-nonce',
 			array(
 				'methods'             => 'GET',
@@ -84,6 +94,66 @@ class RWGO_REST_Tracking {
 	}
 
 	/**
+	 * Exposure reported by the browser (D1). A full-page cache serves the page
+	 * without running PHP, so the server never sees that visit. The browser
+	 * reports the arm its page carries, and the server records it only when
+	 * the same delivery rules hold now: an arm page of an active test, the
+	 * visitor's existing assignment equals that arm, and no site-wide test
+	 * would take over the page. Idempotent with the server-side record (same
+	 * daily instance id).
+	 *
+	 * @param \WP_REST_Request $request Request.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public static function handle_exposure( $request ) {
+		$params = $request->get_json_params();
+		if ( ! is_array( $params ) ) {
+			$params = array();
+		}
+		$nonce = isset( $params['nonce'] ) ? (string) $params['nonce'] : '';
+		if ( ! wp_verify_nonce( $nonce, self::NONCE_ACTION ) ) {
+			return new \WP_Error( 'rwgo_invalid_nonce', __( 'Invalid or expired security token.', 'reactwoo-geo-optimise' ), array( 'status' => 403 ) );
+		}
+		if ( class_exists( 'RWGO_Theme_Context', false ) && ! RWGO_Theme_Context::allow_measurement() ) {
+			return new \WP_REST_Response( array( 'recorded' => false, 'reason' => 'consent' ), 200 );
+		}
+		$referer_error = self::referer_rejection();
+		if ( null !== $referer_error ) {
+			return $referer_error;
+		}
+		$experiment_key = isset( $params['experiment_key'] ) ? sanitize_key( (string) $params['experiment_key'] ) : '';
+		$variant_id     = isset( $params['variant_id'] ) ? sanitize_key( (string) $params['variant_id'] ) : '';
+		$page_id        = isset( $params['page_id'] ) ? absint( $params['page_id'] ) : 0;
+		if ( '' === $experiment_key || '' === $variant_id || $page_id <= 0 ) {
+			return new \WP_Error( 'rwgo_missing_fields', __( 'Missing experiment, variant, or page.', 'reactwoo-geo-optimise' ), array( 'status' => 400 ) );
+		}
+		$post = RWGO_Experiment_Repository::find_by_experiment_key( $experiment_key );
+		if ( ! $post instanceof \WP_Post ) {
+			return new \WP_Error( 'rwgo_unknown_experiment', __( 'Unknown or inactive experiment.', 'reactwoo-geo-optimise' ), array( 'status' => 404 ) );
+		}
+		$cfg = RWGO_Experiment_Repository::normalize_page_bindings( RWGO_Experiment_Repository::get_config( $post->ID ), $post->ID, false );
+		if ( empty( $cfg['status'] ) || 'active' !== $cfg['status'] ) {
+			return new \WP_REST_Response( array( 'recorded' => false, 'reason' => 'inactive' ), 200 );
+		}
+		$check = RWGO_Delivery::verify_reported( $cfg, $page_id, $variant_id, (int) $post->ID );
+		if ( ! $check['delivered'] ) {
+			self::debug_reject( 'rwgo_exposure_not_delivered', $experiment_key . '|' . $variant_id . '|' . $check['reason'] );
+			return new \WP_REST_Response( array( 'recorded' => false, 'reason' => $check['reason'] ), 200 );
+		}
+		$source  = (int) ( $cfg['source_page_id'] ?? 0 );
+		$payload = class_exists( 'RWGO_Exposure', false )
+			? RWGO_Exposure::record( $cfg, $check['arm'], $source > 0 ? $source : $page_id, $page_id, (int) $post->ID )
+			: null;
+		return new \WP_REST_Response(
+			array(
+				'recorded' => is_array( $payload ),
+				'reason'   => is_array( $payload ) ? 'recorded' : 'duplicate',
+			),
+			200
+		);
+	}
+
+	/**
 	 * @param \WP_REST_Request $request Request.
 	 * @return \WP_REST_Response|\WP_Error
 	 */
@@ -122,48 +192,9 @@ class RWGO_REST_Tracking {
 			);
 		}
 
-		$referer = wp_get_referer();
-		if ( is_string( $referer ) && '' !== $referer ) {
-			$ref_host = wp_parse_url( $referer, PHP_URL_HOST );
-			if ( is_string( $ref_host ) && '' !== $ref_host ) {
-				$ref_host = strtolower( $ref_host );
-				$allowed  = array();
-				foreach ( array( home_url(), site_url() ) as $u ) {
-					$h = wp_parse_url( $u, PHP_URL_HOST );
-					if ( is_string( $h ) && '' !== $h ) {
-						$allowed[ strtolower( $h ) ] = true;
-					}
-				}
-				// Staging / multi-domain: referer may match this request’s host while home_url still points elsewhere.
-				if ( isset( $_SERVER['HTTP_HOST'] ) && is_string( $_SERVER['HTTP_HOST'] ) ) {
-					$req_host = strtolower( preg_replace( '/:\d+$/', '', (string) wp_unslash( $_SERVER['HTTP_HOST'] ) ) );
-					if ( '' !== $req_host ) {
-						$allowed[ $req_host ] = true;
-					}
-				}
-				/**
-				 * Extra hosts allowed for the JSON goal POST Referer check (e.g. alternate front-end domains).
-				 *
-				 * @param list<string> $hosts Hostnames (lowercase).
-				 */
-				$extra = apply_filters( 'rwgo_goal_referer_allowed_hosts', array() );
-				if ( is_array( $extra ) ) {
-					foreach ( $extra as $h ) {
-						$h = strtolower( (string) $h );
-						if ( '' !== $h ) {
-							$allowed[ $h ] = true;
-						}
-					}
-				}
-				if ( ! isset( $allowed[ $ref_host ] ) ) {
-					self::debug_reject( 'rwgo_invalid_referer', $ref_host );
-					return new \WP_Error(
-						'rwgo_invalid_referer',
-						__( 'Request not allowed from this origin.', 'reactwoo-geo-optimise' ),
-						array( 'status' => 403 )
-					);
-				}
-			}
+		$referer_error = self::referer_rejection();
+		if ( null !== $referer_error ) {
+			return $referer_error;
 		}
 
 		/**
@@ -237,6 +268,33 @@ class RWGO_REST_Tracking {
 				'rwgo_bad_variant',
 				__( 'Invalid variant for this experiment.', 'reactwoo-geo-optimise' ),
 				array( 'status' => 400 )
+			);
+		}
+
+		// D1: credit a conversion only to the arm this browser was actually shown
+		// (signed delivery cookie set when the arm was delivered, on a normal or
+		// cached page). Not an error for the visitor: nothing is recorded.
+		if ( class_exists( 'RWGO_Delivery', false ) && RWGO_Delivery::delivered_arm( $experiment_key ) !== $variant_id ) {
+			self::debug_reject( 'rwgo_not_delivered', $experiment_key . '|' . $variant_id . '|delivered=' . RWGO_Delivery::delivered_arm( $experiment_key ) );
+			return new \WP_REST_Response(
+				array(
+					'recorded' => false,
+					'reason'   => 'not_delivered',
+				),
+				200
+			);
+		}
+
+		// P21-1: an earlier delivery does not count while a site-wide test is
+		// switching this page test off right now.
+		if ( class_exists( 'RWGO_Delivery', false ) && RWGO_Delivery::currently_suppressed( $cfg, $variant_id ) ) {
+			self::debug_reject( 'rwgo_suppressed', $experiment_key . '|' . $variant_id );
+			return new \WP_REST_Response(
+				array(
+					'recorded' => false,
+					'reason'   => 'suppressed',
+				),
+				200
 			);
 		}
 
@@ -315,6 +373,59 @@ class RWGO_REST_Tracking {
 			),
 			201
 		);
+	}
+
+	/**
+	 * Same-site Referer check shared by the goal and exposure endpoints.
+	 *
+	 * @return \WP_Error|null
+	 */
+	private static function referer_rejection() {
+		$referer = wp_get_referer();
+		if ( is_string( $referer ) && '' !== $referer ) {
+			$ref_host = wp_parse_url( $referer, PHP_URL_HOST );
+			if ( is_string( $ref_host ) && '' !== $ref_host ) {
+				$ref_host = strtolower( $ref_host );
+				$allowed  = array();
+				foreach ( array( home_url(), site_url() ) as $u ) {
+					$h = wp_parse_url( $u, PHP_URL_HOST );
+					if ( is_string( $h ) && '' !== $h ) {
+						$allowed[ strtolower( $h ) ] = true;
+					}
+				}
+				// Staging / multi-domain: referer may match this request’s host while home_url still points elsewhere.
+				if ( isset( $_SERVER['HTTP_HOST'] ) && is_string( $_SERVER['HTTP_HOST'] ) ) {
+					$req_host = strtolower( preg_replace( '/:\d+$/', '', (string) wp_unslash( $_SERVER['HTTP_HOST'] ) ) );
+					if ( '' !== $req_host ) {
+						$allowed[ $req_host ] = true;
+					}
+				}
+				/**
+				 * Extra hosts allowed for the JSON goal POST Referer check (e.g. alternate front-end domains).
+				 *
+				 * @param list<string> $hosts Hostnames (lowercase).
+				 */
+				$extra = apply_filters( 'rwgo_goal_referer_allowed_hosts', array() );
+				if ( is_array( $extra ) ) {
+					foreach ( $extra as $h ) {
+						$h = strtolower( (string) $h );
+						if ( '' !== $h ) {
+							$allowed[ $h ] = true;
+						}
+					}
+				}
+				if ( ! isset( $allowed[ $ref_host ] ) ) {
+					self::debug_reject( 'rwgo_invalid_referer', $ref_host );
+					return new \WP_Error(
+						'rwgo_invalid_referer',
+						__( 'Request not allowed from this origin.', 'reactwoo-geo-optimise' ),
+						array( 'status' => 403 )
+					);
+				}
+			}
+		}
+
+		return null;
 	}
 
 	/**

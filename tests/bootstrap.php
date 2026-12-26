@@ -6,7 +6,7 @@
 define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 define( 'RWGA_PATH', dirname( __DIR__ ) . '/merged-geo-ai/' );
 define( 'RWGA_VERSION', '0.4.68' );
-define( 'RWGO_VERSION', '0.5.14' );
+define( 'RWGO_VERSION', '0.5.15' );
 
 $GLOBALS['rwga_test_options'] = array();
 $GLOBALS['rwga_test_filters'] = array();
@@ -68,6 +68,58 @@ if ( ! function_exists( 'sanitize_text_field' ) ) {
 	 */
 	function sanitize_text_field( $str ) {
 		return is_scalar( $str ) ? (string) $str : '';
+	}
+}
+
+// WordPress time constants, so cookie code paths do not depend on whether
+// test output has already started (headers_sent()).
+foreach ( array( 'MINUTE_IN_SECONDS' => 60, 'HOUR_IN_SECONDS' => 3600, 'DAY_IN_SECONDS' => 86400, 'WEEK_IN_SECONDS' => 604800 ) as $rwgo_c => $rwgo_v ) {
+	if ( ! defined( $rwgo_c ) ) {
+		define( $rwgo_c, $rwgo_v );
+	}
+}
+foreach ( array( 'COOKIEPATH' => '/', 'SITECOOKIEPATH' => '/', 'COOKIE_DOMAIN' => '' ) as $rwgo_c => $rwgo_v ) {
+	if ( ! defined( $rwgo_c ) ) {
+		define( $rwgo_c, $rwgo_v );
+	}
+}
+unset( $rwgo_c, $rwgo_v );
+
+if ( ! function_exists( 'is_ssl' ) ) {
+	/**
+	 * @return bool
+	 */
+	function is_ssl() {
+		return false;
+	}
+}
+
+if ( ! function_exists( 'is_post_publicly_viewable' ) ) {
+	/**
+	 * Test stub (P21-3): like WordPress, a post is publicly viewable when its
+	 * status is "publish". Tests set statuses in
+	 * $GLOBALS['rwgo_test_post_status'][ id ]; unknown posts count as published.
+	 *
+	 * @param int|WP_Post|null $post Post.
+	 * @return bool
+	 */
+	function is_post_publicly_viewable( $post = null ) {
+		$id = is_object( $post ) && isset( $post->ID ) ? (int) $post->ID : (int) $post;
+		if ( $id <= 0 ) {
+			return false;
+		}
+		$status = $GLOBALS['rwgo_test_post_status'][ $id ] ?? 'publish';
+		return 'publish' === $status;
+	}
+}
+
+if ( ! function_exists( 'wp_unslash' ) ) {
+	/**
+	 * @param mixed $value Value.
+	 * @return mixed
+	 */
+	function wp_unslash( $value ) {
+		return is_string( $value ) ? stripslashes( $value ) : $value;
 	}
 }
 

@@ -751,6 +751,7 @@
 				}
 				if (data && data.restUrl) {
 					cfg.restUrl = data.restUrl;
+					cfg.restExposureUrl = String(data.restUrl).replace(/\/goal\/?$/, '/exposure');
 				}
 			})
 			.catch(function (err) {
@@ -760,9 +761,84 @@
 				}
 			})
 			.finally(function () {
-				nonceReady = true;
-				flushNonceQueue();
+				// Goals wait for exposure reports: on a cached page the delivery
+				// cookie that conversions are checked against is set by them.
+				reportDeliveredExposures().then(function () {
+					nonceReady = true;
+					flushNonceQueue();
+				});
 			});
+	}
+
+	/**
+	 * D1: report each delivered experiment's exposure to the server, once per
+	 * arm per UTC day. On an uncached page the server already recorded it and
+	 * this is a no-op there; on a page served from a full-page cache it is the
+	 * only record, and it sets the delivery cookie conversions are checked
+	 * against. Never blocks goals for more than 4 seconds.
+	 *
+	 * @return {Promise<void>}
+	 */
+	function reportDeliveredExposures() {
+		var url = cfg.restExposureUrl || '';
+		if (!url || !cfg.nonce || typeof fetch === 'undefined' || typeof Promise === 'undefined') {
+			return Promise.resolve();
+		}
+		var day = new Date().toISOString().slice(0, 10);
+		var sends = [];
+		cfg.experiments.forEach(function (exp) {
+			if (!exp || !exp.deliveryVerified || !exp.experimentKey || !exp.resolvedVariant || !exp.renderedPageId) {
+				return;
+			}
+			var sk = 'rwgo_dlv_reported_' + exp.experimentKey + '_' + exp.resolvedVariant + '_' + day;
+			try {
+				if (window.sessionStorage && window.sessionStorage.getItem(sk)) {
+					return;
+				}
+			} catch (e0) {
+				/* continue without dedupe */
+			}
+			sends.push(
+				fetch(url, {
+					method: 'POST',
+					credentials: 'same-origin',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						nonce: cfg.nonce,
+						experiment_key: exp.experimentKey,
+						variant_id: exp.resolvedVariant,
+						page_id: exp.renderedPageId
+					}),
+					keepalive: true
+				})
+					.then(function (r) {
+						return r.ok ? r.json() : null;
+					})
+					.then(function (body) {
+						if (body && (body.recorded || body.reason === 'duplicate')) {
+							try {
+								if (window.sessionStorage) {
+									window.sessionStorage.setItem(sk, '1');
+								}
+							} catch (e1) {
+								/* ignore */
+							}
+						} else if (cfg.trackClientDebug) {
+							rwgoWarn('[RWGO] Exposure not recorded', exp.experimentKey, body && body.reason);
+						}
+					})
+					.catch(function () {
+						/* goals still proceed; the server rejects any not delivered */
+					})
+			);
+		});
+		if (!sends.length) {
+			return Promise.resolve();
+		}
+		var cap = new Promise(function (resolve) {
+			setTimeout(resolve, 4000);
+		});
+		return Promise.race([Promise.all(sends), cap]).then(function () {});
 	}
 
 	function bootstrapTracking() {

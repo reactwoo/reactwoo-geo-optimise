@@ -80,8 +80,15 @@ class RWGO_Winner_Policy {
 		$c_c = $control ? (int) ( $control['completions'] ?? 0 ) : 0;
 		$c_b = $var_b ? (int) ( $var_b['completions'] ?? 0 ) : 0;
 
-		if ( $settings['use_exposures'] && class_exists( 'RWGO_Event_Store', false ) && '' !== (string) $experiment_key ) {
-			$exp_counts = RWGO_Event_Store::count_exposures_by_variant( (string) $experiment_key );
+		$valid_required = ! empty( $analysis['measurement_integrity']['valid_required'] );
+		$fail_closed    = ! empty( $analysis['measurement_integrity']['fail_closed'] );
+		if ( $valid_required ) {
+			// D1: assignment totals include unreliable periods; never fall back to them.
+			$n_c = 0;
+			$n_b = 0;
+		}
+		if ( ( $valid_required || $settings['use_exposures'] ) && class_exists( 'RWGO_Event_Store', false ) && '' !== (string) $experiment_key ) {
+			$exp_counts = RWGO_Event_Store::count_exposures_by_variant( (string) $experiment_key, true );
 			$e_c = isset( $exp_counts['control'] ) ? (int) $exp_counts['control'] : 0;
 			$e_b = isset( $exp_counts['var_b'] ) ? (int) $exp_counts['var_b'] : 0;
 			if ( $e_c > 0 && $e_b > 0 ) {
@@ -91,6 +98,20 @@ class RWGO_Winner_Policy {
 			}
 		}
 
+		if ( $fail_closed ) {
+			$ready   = false;
+			$gates[] = self::gate(
+				'measurement_integrity',
+				false,
+				__( 'Measurement records for this test are not confirmed yet, so no winner can be declared.', 'reactwoo-geo-optimise' )
+			);
+		} elseif ( $valid_required ) {
+			$gates[] = self::gate(
+				'measurement_integrity',
+				true,
+				__( 'Only reliable measurement periods are used. Periods affected by a site-wide test are left out.', 'reactwoo-geo-optimise' )
+			);
+		}
 		$sample_ok = ( null !== $control && null !== $var_b && $n_c >= $settings['min_sample'] && $n_b >= $settings['min_sample'] );
 		if ( ! $sample_ok ) {
 			$ready = false;

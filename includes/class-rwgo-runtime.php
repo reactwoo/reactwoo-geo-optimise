@@ -61,10 +61,14 @@ class RWGO_Runtime {
 				continue;
 			}
 			$exp_post = isset( $row['post'] ) && $row['post'] instanceof \WP_Post ? $row['post'] : null;
-			$variant  = RWGO_Experiment_Service::resolve_variant_for_context( $cfg, $pid, $exp_post ? (int) $exp_post->ID : 0 );
-			if ( '' === $variant ) {
+			// D1: measure the arm actually delivered on this request, never the
+			// assignment alone. Undelivered tests (for example while a site-wide
+			// test handles the request) record nothing.
+			$delivery = RWGO_Delivery::resolve( $cfg, $pid, $exp_post ? (int) $exp_post->ID : 0 );
+			if ( ! $delivery['delivered'] ) {
 				continue;
 			}
+			$variant = $delivery['arm'];
 			RWGO_Stats::record_variant_served( (string) $cfg['experiment_key'], $variant );
 			if ( class_exists( 'RWGO_Exposure', false ) ) {
 				$source = (int) ( $cfg['source_page_id'] ?? 0 );
@@ -155,6 +159,7 @@ class RWGO_Runtime {
 				'restNonceUrl' => rest_url( 'rwgo/v1/tracking-nonce' ),
 			);
 		$config['restUrl']      = $transport['restUrl'];
+		$config['restExposureUrl'] = rest_url( 'rwgo/v1/exposure' );
 		$config['restNonceUrl'] = $transport['restNonceUrl'];
 		unset( $config['nonce'] );
 		/**

@@ -1,0 +1,28 @@
+{
+    "case": "malformed",
+    "input": {
+        "assessed": true,
+        "stored_meta": {
+            "status": "partial",
+            "epoch": "two",
+            "unreliable": [
+                {
+                    "start": "yesterday",
+                    "end": "2026-12-01 00:00:00"
+                }
+            ]
+        }
+    },
+    "measurement": {
+        "schema": "rwgo.measurement/v1",
+        "status": "unknown",
+        "reason": "malformed_metadata",
+        "epoch": 1,
+        "revision": "48f909ee06e9c38f",
+        "valid_since": null,
+        "unreliable_periods": [],
+        "interval_semantics": "utc_half_open",
+        "eligible": false,
+        "aggregates": null
+    }
+}

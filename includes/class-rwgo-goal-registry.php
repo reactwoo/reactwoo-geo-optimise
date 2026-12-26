@@ -39,6 +39,12 @@ class RWGO_Goal_Registry {
 			if ( ! RWGO_Experiment_Repository::config_touches_page_id( $cfg, $queried_post_id ) ) {
 				continue;
 			}
+			// D1: the browser only tracks experiments delivered on this request,
+			// with the arm the visitor actually saw.
+			$delivery = RWGO_Delivery::resolve( $cfg, $queried_post_id, $post->ID );
+			if ( ! $delivery['delivered'] ) {
+				continue;
+			}
 			$source = (int) ( $cfg['source_page_id'] ?? 0 );
 			$goals = isset( $cfg['goals'] ) && is_array( $cfg['goals'] ) ? $cfg['goals'] : array();
 			if ( class_exists( 'RWGO_Goal_Mapping', false ) && RWGO_Goal_Mapping::is_active( $cfg ) ) {
@@ -66,9 +72,7 @@ class RWGO_Goal_Registry {
 					),
 				);
 			}
-			$resolved_variant = class_exists( 'RWGO_Experiment_Service', false )
-				? RWGO_Experiment_Service::resolve_variant_for_context( $cfg, $queried_post_id, $post->ID )
-				: '';
+			$resolved_variant = $delivery['arm'];
 
 			$variant_labels = class_exists( 'RWGO_GTM_Handoff', false )
 				? RWGO_GTM_Handoff::variant_labels_map( $cfg )
@@ -91,6 +95,9 @@ class RWGO_Goal_Registry {
 				'sourcePageId'         => $source,
 				'goals'                => $goals,
 				'resolvedVariant'      => (string) $resolved_variant,
+				// Lets the browser report this exposure when the page came from a cache.
+				'deliveryVerified'     => true,
+				'renderedPageId'       => (int) $queried_post_id,
 				'logicalPrimaryGoalId' => (string) $logical_primary,
 				'mappingActive'        => $mapping_active,
 				'trackingManifest'     => $manifest,

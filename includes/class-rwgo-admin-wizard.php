@@ -252,6 +252,10 @@ class RWGO_Admin_Wizard {
 			exit;
 		}
 		RWGO_Experiment_Repository::save_config( (int) $exp_post, $config );
+		// S21-4: a new test gets its measurement record at once.
+		if ( class_exists( 'RWGO_Measurement_Epochs', false ) ) {
+			RWGO_Measurement_Epochs::ensure_record_for( (int) $exp_post );
+		}
 		if ( class_exists( 'RWGO_Experiment_Repository', false ) ) {
 			RWGO_Experiment_Repository::normalize_page_bindings(
 				RWGO_Experiment_Repository::get_config( (int) $exp_post ),

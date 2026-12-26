@@ -295,8 +295,15 @@ class RWGO_Winner_Service {
 
 		$conversion_mode = ! $assignment_only && $has_pairs && class_exists( 'RWGO_Event_Store', false );
 
+		// D1: periods flagged unreliable never count towards a winner. Assignment
+		// totals have no timestamps and cannot be filtered, so a test with flagged
+		// history is judged on valid-period exposures only.
+		$integrity      = class_exists( 'RWGO_Measurement_Epochs', false ) ? RWGO_Measurement_Epochs::summary( $key ) : array( 'status' => 'valid', 'unreliable' => array(), 'valid_since' => '', 'fail_closed' => false, 'notice' => '' );
+		$valid_required = ! empty( $integrity['fail_closed'] ) || ! empty( $integrity['unreliable'] ) || '' !== (string) ( $integrity['valid_since'] ?? '' );
+		$integrity['valid_required'] = $valid_required;
+
 		if ( $conversion_mode ) {
-			$by_variant = RWGO_Event_Store::count_total_conversions_by_variant( $key, $config, array_keys( $rows ) );
+			$by_variant = RWGO_Event_Store::count_total_conversions_by_variant( $key, $config, array_keys( $rows ), true );
 			foreach ( $rows as $slug => &$r ) {
 				$c                = isset( $by_variant[ $slug ] ) ? (int) $by_variant[ $slug ] : 0;
 				$r['completions'] = $c;
@@ -309,8 +316,8 @@ class RWGO_Winner_Service {
 		// Prefer exposure denominators for rates when available (before leader pick).
 		$denom_source = 'assignments';
 		$policy_settings = class_exists( 'RWGO_Winner_Policy', false ) ? RWGO_Winner_Policy::settings( $config ) : array( 'use_exposures' => true );
-		if ( $conversion_mode && ! empty( $policy_settings['use_exposures'] ) && class_exists( 'RWGO_Event_Store', false ) && '' !== $key ) {
-			$exp_counts = RWGO_Event_Store::count_exposures_by_variant( $key );
+		if ( $conversion_mode && ( $valid_required || ! empty( $policy_settings['use_exposures'] ) ) && class_exists( 'RWGO_Event_Store', false ) && '' !== $key ) {
+			$exp_counts = RWGO_Event_Store::count_exposures_by_variant( $key, true );
 			$e_c        = isset( $exp_counts['control'] ) ? (int) $exp_counts['control'] : 0;
 			$e_b        = isset( $exp_counts['var_b'] ) ? (int) $exp_counts['var_b'] : 0;
 			if ( $e_c > 0 && $e_b > 0 ) {
@@ -324,6 +331,15 @@ class RWGO_Winner_Service {
 					$rows[ $slug ]['rate']      = $n > 0 ? ( (int) $rows[ $slug ]['completions'] / $n ) : 0.0;
 				}
 			}
+		}
+
+		if ( $valid_required && 'exposures' !== $denom_source ) {
+			// No valid-period exposures on both arms yet: nothing to compare.
+			foreach ( $rows as $slug => $r ) {
+				$rows[ $slug ]['assignments'] = 0;
+				$rows[ $slug ]['rate']        = 0.0;
+			}
+			$denom_source = 'valid_exposures_pending';
 		}
 
 		$lead_slug = null;
@@ -343,6 +359,9 @@ class RWGO_Winner_Service {
 			$total_completions += isset( $r['completions'] ) ? (int) $r['completions'] : 0;
 		}
 		if ( $conversion_mode && 0 === $total_completions ) {
+			$lead_slug = null;
+		}
+		if ( 'valid_exposures_pending' === $denom_source ) {
 			$lead_slug = null;
 		}
 
@@ -388,6 +407,7 @@ class RWGO_Winner_Service {
 			'fired_touchpoints'    => $fired_touchpoints,
 			'top_fired_touchpoint' => $top_touchpoint,
 			'insight_line'         => $insight_line,
+			'measurement_integrity'=> $integrity,
 		);
 
 		if ( class_exists( 'RWGO_Winner_Policy', false ) ) {

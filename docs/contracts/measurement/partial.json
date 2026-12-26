@@ -1,0 +1,62 @@
+{
+    "case": "partial",
+    "input": {
+        "assessed": true,
+        "stored_meta": {
+            "schema": 1,
+            "status": "partial",
+            "reason": "sitewide_overlap",
+            "epoch": 1,
+            "epoch_start": "",
+            "unreliable": [
+                {
+                    "start": "2026-11-01 00:00:00",
+                    "end": "2026-11-15 00:00:00"
+                },
+                {
+                    "start": "2026-12-01 00:00:00",
+                    "end": "2026-12-03 12:00:00"
+                }
+            ]
+        }
+    },
+    "measurement": {
+        "schema": "rwgo.measurement/v1",
+        "status": "partial",
+        "reason": "sitewide_overlap",
+        "epoch": 1,
+        "revision": "13c2b284c42fb86d",
+        "valid_since": null,
+        "unreliable_periods": [
+            {
+                "start": "2026-11-01T00:00:00Z",
+                "end": "2026-11-15T00:00:00Z"
+            },
+            {
+                "start": "2026-12-01T00:00:00Z",
+                "end": "2026-12-03T12:00:00Z"
+            }
+        ],
+        "interval_semantics": "utc_half_open",
+        "eligible": true,
+        "aggregates": {
+            "by_variant": {
+                "control": {
+                    "exposures": 1200,
+                    "conversions": 84
+                },
+                "var_b": {
+                    "exposures": 1188,
+                    "conversions": 97
+                }
+            },
+            "provenance": {
+                "source": "rwgo_event_store",
+                "filter": "valid_periods_only",
+                "epoch": 1,
+                "revision": "13c2b284c42fb86d",
+                "computed_at": "2026-12-25T08:00:00Z"
+            }
+        }
+    }
+}

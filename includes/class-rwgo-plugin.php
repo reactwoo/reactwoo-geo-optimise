@@ -83,6 +83,7 @@ class RWGO_Plugin {
 		require_once RWGO_PATH . 'includes/class-rwgo-db-schema.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-redirect-store.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-promotion-log.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-wc-goals-notice.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-promotion-slug-scaffold.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-promotion-service.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-promotion-automation.php';
@@ -103,6 +104,8 @@ class RWGO_Plugin {
 		require_once RWGO_PATH . 'includes/class-rwgo-event-payload.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-element-key.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-exposure.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-delivery.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-measurement-epochs.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-tracking-manifest.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-measurement-stamper.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-blueprint-page-writer.php';
@@ -146,6 +149,7 @@ class RWGO_Plugin {
 		RWGO_Insights_Provider::init();
 		RWGO_Experiment_CPT::init();
 		RWGO_Event_Store::init();
+		RWGO_Measurement_Epochs::init();
 		RWGO_REST_Tracking::init();
 		RWGO_REST_Defined_Goals::init();
 		RWGO_Elementor_Goals::init();
@@ -169,15 +173,14 @@ class RWGO_Plugin {
 		RWGO_Platform_Capabilities::init();
 		RWGO_Admin::init();
 
-		add_action(
-			'plugins_loaded',
-			static function () {
-				if ( class_exists( 'WooCommerce', false ) ) {
-					RWGO_WooCommerce_Goals::register();
-				}
-			},
-			20
-		);
+		// WC21-6: this boot runs inside plugins_loaded priority 20, so a
+		// callback added to that same priority is never called (since 0.2.0
+		// server-side WooCommerce goals were never hooked). Register directly;
+		// the hooks attach on woocommerce_init and do nothing without WooCommerce.
+		RWGO_WooCommerce_Goals::register();
+		if ( is_admin() ) {
+			RWGO_WC_Goals_Notice::init(); // WC21-6: review promotions decided without WooCommerce goals.
+		}
 
 		add_action( 'init', array( __CLASS__, 'register_satellite_updater' ), 1 );
 
