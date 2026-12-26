@@ -32,8 +32,21 @@ class RWGODeliveryIntegrityTest extends PHPUnit\Framework\TestCase {
 	protected function setUp(): void {
 		$_COOKIE = array();
 		$_GET    = array();
+		// P22-6: these are unpaid-plan (no stacking) cases; never inherit
+		// another test file's stacking filter.
+		unset( $GLOBALS['rwga_test_filters']['rwgo_stacking_allowed'] );
+		unset( $GLOBALS['rwga_test_options']['rwgo_settings'] ); // No licence key: unpaid plan.
 		RWGO_Delivery::reset();
 		$this->set_sitewide_handled( false );
+	}
+
+	protected function tearDown(): void {
+		// PHPUnit runs every case in the same worker. A case ending with a
+		// handled site-wide request must not suppress the next test class.
+		$this->set_sitewide_handled( false );
+		RWGO_Delivery::reset();
+		$_COOKIE = array();
+		$_GET    = array();
 	}
 
 	private function set_sitewide_handled( bool $on ): void {

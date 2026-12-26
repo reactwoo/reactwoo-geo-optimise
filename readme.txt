@@ -5,7 +5,7 @@ Tested up to: 7.2
 Requires PHP: 8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
-Stable tag: 0.5.15
+Stable tag: 0.6.0
 AI-assisted conversion optimisation and experiments on ReactWoo Geo Core. Includes merged Geo AI (review, recommendations, drafts) in the Optimise hub.
 
 == Description ==
@@ -24,6 +24,12 @@ See Geo Core `docs/phases/phase-6.md` for the author checklist, `docs/MERGE-GEO-
 2. Activate this plugin.
 
 == Changelog ==
+
+= 0.6.0 =
+* **Run a page test alongside a site-wide header and footer test** (paid plan). Each visitor gets a version of both, and reports show how they combine, with a check for whether they affect each other. No combined winner is declared.
+* **Several tests on one page, without overlap** (paid plan). You choose and confirm how to split visitors; each visitor takes part in one test at most. Changing the split restarts those results.
+* **Conflict checks before any test starts** (all plans), explained in plain language.
+* **Reports show assigned and measured visitors** side by side.
 
 = 0.5.15 =
 * **Fixed: WooCommerce add-to-cart, checkout and purchase goals were never recorded** (since 0.2.0). They now are, once per checkout session and once per order, and only for visitors who actually saw the version. If you promoted a winner of a test with WooCommerce goals before this version, please review it: purchases were not counted.

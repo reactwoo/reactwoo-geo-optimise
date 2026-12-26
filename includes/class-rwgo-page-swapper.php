@@ -27,7 +27,9 @@ class RWGO_Page_Swapper {
 	 * @return void
 	 */
 	public static function maybe_redirect() {
-		if ( class_exists( 'RWGO_Sitewide', false ) && RWGO_Sitewide::request_handled() ) {
+		// RG-4: a site-wide body takeover always wins; a header/footer-only
+		// split lets page tests run alongside it when stacking is allowed.
+		if ( class_exists( 'RWGO_Sitewide', false ) && RWGO_Sitewide::request_suppresses_page_tests() ) {
 			return;
 		}
 		if ( is_admin() || wp_doing_ajax() || wp_doing_cron() ) {
@@ -70,6 +72,11 @@ class RWGO_Page_Swapper {
 				continue;
 			}
 			if ( ! RWGO_Experiment_Service::variant_b_is_routable( $cfg, $exp_post_id ) ) {
+				continue;
+			}
+			// RG-4: in an exclusion layer, only the test that owns this
+			// visitor's slot may assign them.
+			if ( class_exists( 'RWGO_Layers', false ) && ! RWGO_Layers::visitor_in_test( $cfg, true ) ) {
 				continue;
 			}
 			$key     = sanitize_key( (string) $cfg['experiment_key'] );

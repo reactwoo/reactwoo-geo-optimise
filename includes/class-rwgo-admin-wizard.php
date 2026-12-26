@@ -238,6 +238,15 @@ class RWGO_Admin_Wizard {
 			$config = RWGO_Experiment_Repository::enrich_config_with_page_snapshots( $config );
 		}
 
+		// RG-4: check other running tests before this one goes live. A blocked
+		// test is saved paused from the start, never briefly active.
+		$rwgo_stack_rows = array();
+		if ( class_exists( 'RWGO_Stacking_Admin', false ) && 'active' === ( $config['status'] ?? '' ) ) {
+			$rwgo_stack_rows = RWGO_Stacking_Admin::guard( $config );
+			if ( RWGO_Stacking::blocks( $rwgo_stack_rows ) ) {
+				$config['status'] = 'paused';
+			}
+		}
 		$exp_post = wp_insert_post(
 			array(
 				'post_type'   => RWGO_Experiment_CPT::POST_TYPE,
@@ -281,6 +290,13 @@ class RWGO_Admin_Wizard {
 			$warn = RWGO_Experiment_Repository::binding_health_warnings( RWGO_Experiment_Repository::get_config( (int) $exp_post ) );
 			if ( ! empty( $warn ) ) {
 				$redirect_url = add_query_arg( 'rwgo_binding_warn', '1', $redirect_url );
+			}
+		}
+		if ( array() !== $rwgo_stack_rows ) {
+			RWGO_Stacking_Admin::remember( (int) $exp_post, $rwgo_stack_rows );
+			if ( RWGO_Stacking::blocks( $rwgo_stack_rows ) ) {
+				wp_safe_redirect( RWGO_Stacking_Admin::blocked_redirect( (int) $exp_post, $rwgo_stack_rows ) );
+				exit;
 			}
 		}
 		if ( '' !== $ai_handoff_url ) {
@@ -507,7 +523,21 @@ class RWGO_Admin_Wizard {
 		if ( class_exists( 'RWGO_Experiment_Repository', false ) ) {
 			$merged = RWGO_Experiment_Repository::enrich_config_with_page_snapshots( $merged );
 		}
+		// RG-4: an edit to a running test (new pages) must not create a
+		// conflict; if it would, the test is paused and the admin told why.
+		$rwgo_stack_rows = array();
+		if ( class_exists( 'RWGO_Stacking_Admin', false ) && 'active' === ( $merged['status'] ?? '' ) ) {
+			$rwgo_stack_rows = RWGO_Stacking_Admin::guard( $merged );
+			if ( RWGO_Stacking::blocks( $rwgo_stack_rows ) ) {
+				$merged['status'] = 'paused';
+			}
+		}
 		RWGO_Experiment_Repository::save_config( $exp_id, $merged );
+		if ( class_exists( 'RWGO_Stacking', false ) && RWGO_Stacking::blocks( $rwgo_stack_rows ) ) {
+			RWGO_Stacking_Admin::remember( $exp_id, $rwgo_stack_rows );
+			wp_safe_redirect( RWGO_Stacking_Admin::blocked_redirect( $exp_id, $rwgo_stack_rows ) );
+			exit;
+		}
 
 		wp_safe_redirect( RWGO_Admin::edit_test_redirect_after_save( $exp_id, array( 'rwgo_saved' => '1' ) ) );
 		exit;

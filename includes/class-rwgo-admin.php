@@ -844,6 +844,14 @@ class RWGO_Admin {
 				'callback'         => array( __CLASS__, 'render_edit_test' ),
 			),
 			array(
+				'menu_slug'        => 'rwgo-traffic-split',
+				'route'            => 'traffic-split',
+				'label'            => __( 'Split traffic', 'reactwoo-geo-optimise' ),
+				'menu_title'       => ' ',
+				'is_section_nav'   => false,
+				'callback'         => array( 'RWGO_Stacking_Admin', 'render_split' ),
+			),
+			array(
 				'menu_slug'        => 'rwgo-promote-winner',
 				'route'            => 'promote-winner',
 				'label'            => __( 'Promote winner', 'reactwoo-geo-optimise' ),
@@ -1499,7 +1507,11 @@ class RWGO_Admin {
 		delete_option( 'rwgo_geo_event_count' );
 		delete_option( 'rwgo_route_resolved_count' );
 		delete_option( 'rwgo_assignment_count' );
-		delete_option( 'rwgo_experiment_variant_counts' );
+		if ( class_exists( 'RWGO_Counters', false ) ) {
+			RWGO_Counters::reset( 'assigned' );
+		} else {
+			delete_option( 'rwgo_experiment_variant_counts' );
+		}
 		wp_safe_redirect( add_query_arg( 'reset', '1', self::developer_url( 'diagnostics' ) ) );
 		exit;
 	}
@@ -1544,6 +1556,24 @@ class RWGO_Admin {
 		if ( ! $post instanceof \WP_Post || RWGO_Experiment_CPT::POST_TYPE !== $post->post_type ) {
 			wp_safe_redirect( admin_url( 'admin.php?page=rwgo-tests&rwgo_error=1' ) );
 			exit;
+		}
+		$cfg = RWGO_Experiment_Repository::get_config( $exp_id );
+		// RG-4: a test only becomes active when nothing blocks it.
+		if ( 'active' === $status && class_exists( 'RWGO_Stacking_Admin', false ) ) {
+			$check           = $cfg;
+			$check['status'] = 'active';
+			$rows            = RWGO_Stacking_Admin::guard( RWGO_Experiment_Repository::normalize_page_bindings( $check, $exp_id, false ) );
+			if ( array() !== $rows ) {
+				RWGO_Stacking_Admin::remember( $exp_id, $rows );
+			}
+			if ( RWGO_Stacking::blocks( $rows ) ) {
+				wp_safe_redirect( RWGO_Stacking_Admin::blocked_redirect( $exp_id, $rows ) );
+				exit;
+			}
+		}
+		// RG-4: an ended test hands its share back; others keep their visitors.
+		if ( 'completed' === $status && ! empty( $cfg['layer'] ) && class_exists( 'RWGO_Layers', false ) ) {
+			RWGO_Layers::release( (string) $cfg['layer'], (string) ( $cfg['experiment_key'] ?? '' ) );
 		}
 		RWGO_Experiment_Repository::save_config( $exp_id, array( 'status' => $status ) );
 		wp_safe_redirect( admin_url( 'admin.php?page=rwgo-tests&rwgo_updated=1' ) );

@@ -59,6 +59,7 @@ class RWGO_Plugin {
 		RWGO_Settings::init();
 
 		require_once RWGO_PATH . 'includes/class-rwgo-stats.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-counters.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-assignment.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-cache-compat.php';
 		require_once RWGO_PATH . 'includes/functions-rwgo.php';
@@ -105,6 +106,10 @@ class RWGO_Plugin {
 		require_once RWGO_PATH . 'includes/class-rwgo-element-key.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-exposure.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-delivery.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-layers.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-stacking.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-stacking-admin.php';
+		require_once RWGO_PATH . 'includes/class-rwgo-interaction.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-measurement-epochs.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-tracking-manifest.php';
 		require_once RWGO_PATH . 'includes/class-rwgo-measurement-stamper.php';
@@ -150,6 +155,9 @@ class RWGO_Plugin {
 		RWGO_Experiment_CPT::init();
 		RWGO_Event_Store::init();
 		RWGO_Measurement_Epochs::init();
+		if ( is_admin() ) {
+			RWGO_Stacking_Admin::init();
+		}
 		RWGO_REST_Tracking::init();
 		RWGO_REST_Defined_Goals::init();
 		RWGO_Elementor_Goals::init();

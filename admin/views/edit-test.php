@@ -488,6 +488,11 @@ $rwgo_form_mode = 'edit';
 				</div>
 			<?php endif; ?>
 		</div>
+		<?php
+		if ( class_exists( 'RWGO_Stacking_Admin', false ) && ! empty( $rwgo_cfg['experiment_key'] ) && 'completed' !== $rwgo_mgmt_status ) {
+			RWGO_Stacking_Admin::render_panel( $rwgo_cfg );
+		}
+		?>
 
 		<?php if ( class_exists( 'RWGO_Variant_Lifecycle', false ) && ! $rwgo_load_error ) : ?>
 			<?php require RWGO_PATH . 'admin/views/partials/test-variant-management-edit.php'; ?>

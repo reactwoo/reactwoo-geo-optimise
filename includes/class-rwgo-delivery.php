@@ -8,7 +8,9 @@
  *
  * - the page being rendered is one of the test's arm pages (original page =
  *   control, a variant page = that variant);
- * - no site-wide test took over this request (RWGO_Sitewide::request_handled());
+ * - no site-wide test took over this request's body, and no header/footer
+ *   split suppressed page tests (RWGO_Sitewide::request_suppresses_page_tests());
+ * - the visitor belongs to this test in its exclusion layer, if any (RG-4);
  * - this is not an admin "no swap" preview, and variant B is routable;
  * - the visitor already has an assignment for the test (made by the page
  *   swapper, never here), and it equals the rendered arm.
@@ -149,7 +151,7 @@ final class RWGO_Delivery {
 		if ( '' === $rendered ) {
 			return self::result( false, '', 'not_an_arm_page' );
 		}
-		if ( class_exists( 'RWGO_Sitewide', false ) && RWGO_Sitewide::request_handled() ) {
+		if ( class_exists( 'RWGO_Sitewide', false ) && RWGO_Sitewide::request_suppresses_page_tests() ) {
 			return self::result( false, '', 'sitewide_handled' );
 		}
 		if ( 'control' === $rendered && self::is_admin_no_swap_preview() ) {
@@ -164,6 +166,9 @@ final class RWGO_Delivery {
 		}
 		if ( $assigned !== $rendered ) {
 			return self::result( false, '', 'arm_mismatch' );
+		}
+		if ( class_exists( 'RWGO_Layers', false ) && ! RWGO_Layers::visitor_in_test( $cfg, false ) ) {
+			return self::result( false, '', 'outside_layer_allocation' );
 		}
 		return self::result( true, $rendered, 'delivered' );
 	}
@@ -189,7 +194,7 @@ final class RWGO_Delivery {
 		if ( '' === $rendered || sanitize_key( (string) $arm ) !== $rendered ) {
 			return self::result( false, '', 'not_an_arm_page' );
 		}
-		if ( class_exists( 'RWGO_Sitewide', false ) && RWGO_Sitewide::would_handle_page( (int) $page_id ) ) {
+		if ( class_exists( 'RWGO_Sitewide', false ) && RWGO_Sitewide::would_suppress_page_test( (int) $page_id ) ) {
 			return self::result( false, '', 'sitewide_handled' );
 		}
 		if ( class_exists( 'RWGO_Experiment_Service', false ) && ! RWGO_Experiment_Service::variant_b_is_routable( $cfg, $experiment_post_id ) ) {
@@ -201,6 +206,9 @@ final class RWGO_Delivery {
 		}
 		if ( $assigned !== $rendered ) {
 			return self::result( false, '', 'arm_mismatch' );
+		}
+		if ( class_exists( 'RWGO_Layers', false ) && ! RWGO_Layers::visitor_in_test( $cfg, false ) ) {
+			return self::result( false, '', 'outside_layer_allocation' );
 		}
 		self::remember_delivered( sanitize_key( (string) $cfg['experiment_key'] ), $rendered );
 		return self::result( true, $rendered, 'delivered' );
@@ -236,7 +244,7 @@ final class RWGO_Delivery {
 			return false;
 		}
 		$page_id = self::page_for_arm( $cfg, sanitize_key( (string) $arm ) );
-		return $page_id > 0 && RWGO_Sitewide::would_handle_page( $page_id );
+		return $page_id > 0 && RWGO_Sitewide::would_suppress_page_test( $page_id );
 	}
 
 	/**
