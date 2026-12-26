@@ -35,6 +35,7 @@ class RWGODeliveryIntegrityTest extends PHPUnit\Framework\TestCase {
 		// P22-6: these are unpaid-plan (no stacking) cases; never inherit
 		// another test file's stacking filter.
 		unset( $GLOBALS['rwga_test_filters']['rwgo_stacking_allowed'] );
+		unset( $GLOBALS['rwga_test_options']['rwgo_settings'] ); // No licence key: unpaid plan.
 		RWGO_Delivery::reset();
 		$this->set_sitewide_handled( false );
 	}

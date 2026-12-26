@@ -14,6 +14,12 @@ require_once dirname( __DIR__, 2 ) . '/includes/class-rwgo-settings.php';
  */
 class RWGOLicenseEntitlementTest extends PHPUnit\Framework\TestCase {
 
+	protected function tearDown(): void {
+		// P22-6: a stored licence key makes RWGO_Stacking::stacking_allowed()
+		// true for every later test file.
+		unset( $GLOBALS['rwga_test_options']['rwgo_settings'] );
+	}
+
 	public function test_login_body_sends_the_optimise_package_type(): void {
 		$body = RWGO_Platform_Client::auth_login_body( 'OPT-KEY', 'shop.example' );
 		$this->assertSame( 'reactwoo-geo-optimise', $body['package_type'] );
