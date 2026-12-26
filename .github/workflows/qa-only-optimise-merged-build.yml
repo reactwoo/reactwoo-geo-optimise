@@ -1,0 +1,63 @@
+name: QA-only Optimise 0.5.15 merged build
+on:
+  push:
+    branches:
+      - qa/optimise-0.5.15-merged-build
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: '3a9dabc6febd7455db4aa7ebdb617175c1c6198e'
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify exact QA-approved merge tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '3a9dabc6febd7455db4aa7ebdb617175c1c6198e'
+          test "$(git rev-parse HEAD^{tree})" = 'f6a96280afe6bb58511104d53e1eed230aaf4b20'
+          grep -F 'Version: 0.5.15' reactwoo-geo-optimise.php
+          grep -F "define( 'RWGO_VERSION', '0.5.15' );" reactwoo-geo-optimise.php
+          grep -Fx 'Stable tag: 0.5.15' readme.txt
+          grep -F '**Version:** 0.5.15' README.md
+          grep -F '## [0.5.15]' CHANGELOG.md
+      - name: Package twice and verify each member against the committed tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/package_zip.py
+          first="$(sha256sum reactwoo-geo-optimise.zip | cut -d' ' -f1)"
+          python scripts/package_zip.py
+          second="$(sha256sum reactwoo-geo-optimise.zip | cut -d' ' -f1)"
+          test "$first" = "$second"
+          python - <<'PY'
+          import subprocess, zipfile, pathlib
+          roots = ("admin/", "assets/", "includes/", "merged-geo-ai/")
+          paths = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+          want = sorted(x for x in paths if x.startswith(roots) or x in ("reactwoo-geo-optimise.php", "readme.txt"))
+          with zipfile.ZipFile("reactwoo-geo-optimise.zip") as z:
+              prefix = "reactwoo-geo-optimise/"
+              actual = sorted(x.filename for x in z.infolist() if not x.is_dir())
+              assert actual == [prefix + x for x in want], "Archive does not match committed distribution members"
+              assert len(actual) == 330, "Unexpected member count"
+              assert z.testzip() is None, "Broken CRC"
+              for name in want:
+                  assert z.read(prefix+name) == pathlib.Path(name).read_bytes(), f"Member mismatch: {name}"
+              print(f"Verified {len(actual)} distribution members, byte-for-byte")
+          PY
+          printf '%s  %s\n' "$second" reactwoo-geo-optimise.zip | tee SHA256SUMS
+      - name: Preserve build proof without publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-only-optimise-0.5.15-merged-build
+          path: |
+            reactwoo-geo-optimise.zip
+            SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error
