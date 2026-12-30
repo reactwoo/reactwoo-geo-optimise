@@ -80,6 +80,7 @@ npm run package:zip
 | Tracking debug | `WP_DEBUG`, `RWGO_TRACKING_DEBUG`, `RWGO_REST_GOAL_DEBUG` |
 | Referer hosts | Filter `rwgo_goal_referer_allowed_hosts` for staging domains |
 | Cross-origin assets | `rwgo_fix_cross_origin_wp_content_urls` on cloned sites |
+| Shared LiteSpeed vary | Off by default. Set `enable_lscache_shared_vary` to `true` in the `rwgo_settings` option, or return `true` from the `rwgo_lscache_shared_vary_enabled` filter, to drop the per-visitor `rwgo_site` cookie from LiteSpeed vary. Visitors on the same `rwgo_ab` arm then share cache entries. The filter overrides the stored setting. If the legacy `rw-lscache-vary.php` mu-plugin is loaded, it keeps control and the plugin skips its own shared-vary hooks. Purge LiteSpeed Cache after changing this setting. |
 
 REST base: `/wp-json/rwgo/v1/` (goals, tracking-nonce, experiments as documented in Developer docs).
 

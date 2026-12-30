@@ -366,6 +366,7 @@ class RWGO_Settings {
 			'enable_dom_fallback'             => true,
 			'require_goal_confirm_publish'    => false,
 			'strict_binding_mode'             => false,
+			'enable_lscache_shared_vary'      => false,
 		);
 	}
 

@@ -50,6 +50,13 @@ class RWGO_Cache_Compat {
 	private static $purge_log = array();
 
 	/**
+	 * Whether this class registered the opt-in shared LiteSpeed vary hooks.
+	 *
+	 * @var bool
+	 */
+	private static $lscache_shared_vary_registered = false;
+
+	/**
 	 * @return void
 	 */
 	public static function init() {
@@ -61,6 +68,110 @@ class RWGO_Cache_Compat {
 		add_action( 'add_option_' . self::sitewide_option_name(), array( __CLASS__, 'on_sitewide_option_added' ), 10, 2 );
 		add_action( 'rwgo_variant_promoted_to_control', array( __CLASS__, 'on_variant_promoted' ), 10, 3 );
 		add_action( 'admin_post_' . self::CLEAR_ACTION, array( __CLASS__, 'handle_clear_cache' ) );
+		self::init_lscache_shared_vary();
+	}
+
+	/**
+	 * Whether LiteSpeed Cache should drop the per-visitor rwgo_site cookie.
+	 * Off by default.
+	 *
+	 * @return bool
+	 */
+	public static function lscache_shared_vary_enabled() {
+		$enabled = false;
+		if ( function_exists( 'get_option' ) ) {
+			$settings = get_option( 'rwgo_settings', array() );
+			$value    = is_array( $settings ) && isset( $settings['enable_lscache_shared_vary'] ) ? $settings['enable_lscache_shared_vary'] : false;
+			$enabled  = in_array( $value, array( true, 1, '1' ), true );
+		}
+		/**
+		 * Filters whether visitors on the same arm share LiteSpeed cache entries.
+		 *
+		 * @param bool $enabled Default false.
+		 */
+		return (bool) apply_filters( 'rwgo_lscache_shared_vary_enabled', $enabled );
+	}
+
+	/**
+	 * The standalone rw-lscache-vary.php mu-plugin loads before normal plugins.
+	 *
+	 * @return bool
+	 */
+	private static function legacy_lscache_vary_loaded() {
+		return function_exists( 'rw_lscv_drop' ) || function_exists( 'rw_lscv_fix_header' );
+	}
+
+	/**
+	 * Register the shared vary behavior once, leaving it to the legacy mu-plugin
+	 * when that file is still present.
+	 *
+	 * @return void
+	 */
+	private static function init_lscache_shared_vary() {
+		if ( self::$lscache_shared_vary_registered || self::legacy_lscache_vary_loaded() || ! self::lscache_shared_vary_enabled() ) {
+			return;
+		}
+		self::$lscache_shared_vary_registered = true;
+		add_filter( 'litespeed_vary_cookies', array( __CLASS__, 'drop_lscache_site_cookie' ), 9999 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- LiteSpeed public API.
+		add_filter( 'litespeed_vary_curr_cookies', array( __CLASS__, 'drop_lscache_site_cookie' ), 9999 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- LiteSpeed public API.
+		add_action( 'template_redirect', array( __CLASS__, 'fix_lscache_shared_vary_header' ), PHP_INT_MAX );
+		if ( function_exists( 'header_register_callback' ) ) {
+			header_register_callback( array( __CLASS__, 'fix_lscache_shared_vary_header' ) );
+		}
+	}
+
+	/**
+	 * Remove rwgo_site so visitors on the same rwgo_ab arm share cache entries.
+	 *
+	 * New or mismatched assignments are still marked no-cache by Geo Optimise.
+	 *
+	 * @param mixed $cookies Vary cookie names.
+	 * @return mixed
+	 */
+	public static function drop_lscache_site_cookie( $cookies ) {
+		if ( ! is_array( $cookies ) || self::legacy_lscache_vary_loaded() ) {
+			return $cookies;
+		}
+		return array_values(
+			array_filter(
+				$cookies,
+				static function ( $c ) {
+					return 'rwgo_site' !== strtolower( trim( (string) $c ) );
+				}
+			)
+		);
+	}
+
+	/**
+	 * Rewrite every queued X-LiteSpeed-Vary line into one line without cookie=rwgo_site.
+	 *
+	 * @return void
+	 */
+	public static function fix_lscache_shared_vary_header() {
+		if ( headers_sent() || self::legacy_lscache_vary_loaded() ) {
+			return;
+		}
+		$tokens = array();
+		$found  = false;
+		foreach ( headers_list() as $line ) {
+			if ( is_string( $line ) && preg_match( '/^X-LiteSpeed-Vary:\s*(.*)$/i', $line, $m ) ) {
+				$found = true;
+				foreach ( explode( ',', $m[1] ) as $part ) {
+					$part = trim( $part );
+					if ( '' === $part || 'cookie=rwgo_site' === strtolower( $part ) ) {
+						continue;
+					}
+					$tokens[ strtolower( $part ) ] = $part;
+				}
+			}
+		}
+		if ( ! $found ) {
+			return;
+		}
+		header_remove( 'X-LiteSpeed-Vary' );
+		if ( $tokens ) {
+			header( 'X-LiteSpeed-Vary: ' . implode( ',', $tokens ), true );
+		}
 	}
 
 	/**
