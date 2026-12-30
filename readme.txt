@@ -5,7 +5,7 @@ Tested up to: 7.2
 Requires PHP: 8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
-Stable tag: 0.6.0
+Stable tag: 0.6.1
 AI-assisted conversion optimisation and experiments on ReactWoo Geo Core. Includes merged Geo AI (review, recommendations, drafts) in the Optimise hub.
 
 == Description ==
@@ -24,6 +24,9 @@ See Geo Core `docs/phases/phase-6.md` for the author checklist, `docs/MERGE-GEO-
 2. Activate this plugin.
 
 == Changelog ==
+
+= 0.6.1 =
+* **Optional shared LiteSpeed cache vary** (RG-110, off by default). Turn it on with the enable_lscache_shared_vary setting or the rwgo_lscache_shared_vary_enabled filter to drop the per-visitor rwgo_site cookie from the LiteSpeed vary, so visitors on the same test arm share cache entries. If the legacy rw-lscache-vary.php mu-plugin is loaded, it keeps control and the plugin skips its own shared-vary hooks.
 
 = 0.6.0 =
 * **Run a page test alongside a site-wide header and footer test** (paid plan). Each visitor gets a version of both, and reports show how they combine, with a check for whether they affect each other. No combined winner is declared.

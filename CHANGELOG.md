@@ -7,10 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-30
+
 ### Added
 - Optional shared LiteSpeed vary (off by default), enabled through the `enable_lscache_shared_vary` key of `rwgo_settings` or the `rwgo_lscache_shared_vary_enabled` filter.
 
-## [0.6.0] - Unreleased
+## [0.6.0] - 2026-12-25
 
 ### Added
 - **Run tests together (paid Geo Optimise).**
